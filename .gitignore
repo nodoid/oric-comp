@@ -1,0 +1,10 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Build products (never commit object files or generated artefacts)
+build/
+*.o
+*.obj
+*.bin
+*.dsk

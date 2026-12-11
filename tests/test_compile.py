@@ -1,0 +1,187 @@
+"""End to end tests: BASIC source -> tape image -> emulated Oric screen."""
+
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, ROOT)
+sys.path.insert(0, HERE)
+
+import emu6502                                     # noqa: E402
+from oricbasic import tap                          # noqa: E402
+from oricbasic.compiler import ORG, compile_text   # noqa: E402
+from oricbasic.lexer import BasicError             # noqa: E402
+
+
+def normalise(text):
+    lines = []
+    for line in text.splitlines():
+        words = " ".join(line.split())
+        if words:
+            lines.append(words)
+    return lines
+
+
+def run_basic(source):
+    result = compile_text(source)
+    machine = emu6502.Machine()
+    machine.load(result.code, ORG)
+    cpu = machine.cpu
+    cpu.pc = ORG
+    halt = result.symbols["rt_halt"]
+    for step in range(4_000_000):
+        if cpu.pc == halt:
+            return machine, result
+        cpu.step()
+    raise AssertionError("program did not halt at step %d" % step)
+
+
+class CompileTest(unittest.TestCase):
+    def test_hello_world(self):
+        machine, _ = run_basic("""
+10 CLS
+20 PRINT "HELLO FROM OC"
+30 FOR I=1 TO 5
+40 PRINT I;" SQUARED IS ";I*I
+50 NEXT I
+60 END
+""")
+        self.assertEqual(normalise(machine.screen_text()), [
+            "HELLO FROM OC",
+            "1 SQUARED IS 1",
+            "2 SQUARED IS 4",
+            "3 SQUARED IS 9",
+            "4 SQUARED IS 16",
+            "5 SQUARED IS 25",
+        ])
+
+    def test_gosub_on_gosub_and_if(self):
+        machine, _ = run_basic("""
+10 CLS
+20 X=2
+30 ON X GOSUB 1000,2000,3000
+40 PRINT "BACK"
+50 GOSUB 4000
+60 IF X=2 THEN PRINT "TWO" ELSE PRINT "NOT TWO"
+70 IF X=3 THEN 500
+80 PRINT "FALL"
+90 GOTO 600
+100 GOTO 10
+500 PRINT "WRONG"
+600 PRINT "END"
+610 END
+1000 PRINT "ONE":RETURN
+2000 PRINT "TWO SUB":RETURN
+3000 PRINT "THREE":RETURN
+4000 PRINT "FOUR":RETURN
+""")
+        self.assertEqual(normalise(machine.screen_text()),
+                         ["TWO SUB", "BACK", "FOUR", "TWO", "FALL", "END"])
+
+    def test_arrays_data_and_functions(self):
+        machine, _ = run_basic("""
+10 CLS
+20 DIM A(5),B$(3)
+30 FOR I=0 TO 5
+40 A(I)=I*I
+50 NEXT I
+60 FOR I=5 TO 0 STEP -1
+70 PRINT A(I);
+80 NEXT I
+90 PRINT
+100 DATA 10,20,30,"ORIC"
+110 READ P,Q,R,S$
+120 PRINT P;Q;R;S$
+130 RESTORE
+140 READ P
+150 PRINT "AGAIN";P
+160 B$(0)="ATMOS"
+170 B$(1)="STRATOS"
+180 PRINT B$(0)+" AND "+B$(1)
+190 DEF FNX(N)=N*N+1
+200 PRINT FNX(7)
+210 PRINT LEN(B$(0));MID$(B$(0),2,3)
+220 END
+""")
+        self.assertEqual(normalise(machine.screen_text()), [
+            "25 16 9 4 1 0",
+            "10 20 30 ORIC",
+            "AGAIN 10",
+            "ATMOS AND STRATOS",
+            "50",
+            "5 TMO",
+        ])
+
+    def test_comparisons_and_logic(self):
+        machine, _ = run_basic("""
+10 CLS
+20 IF 3>2 AND 2<3 THEN PRINT "YES"
+30 IF NOT 0 THEN PRINT "NOT ZERO"
+40 PRINT 7 MOD 3;" ";2^10;" ";SQR(9);" ";ABS(-4);" ";SGN(-2)
+50 IF "ABC"<"ABD" THEN PRINT "STRING CMP"
+60 END
+""")
+        self.assertEqual(normalise(machine.screen_text()),
+                         ["YES", "NOT ZERO", "1 1024 3 4 -1", "STRING CMP"])
+
+    def test_print_separators(self):
+        machine, _ = run_basic("""
+10 CLS
+20 PRINT "A";"B"
+30 PRINT "C","D"
+40 PRINT TAB(5);"E"
+50 PRINT SPC(3);"F"
+60 END
+""")
+        rows = machine.screen_rows()
+        self.assertEqual(rows[0].rstrip(), "AB")
+        self.assertEqual(rows[1].rstrip(), "C       D")
+        self.assertEqual(rows[2].rstrip(), "     E")
+        self.assertEqual(rows[3].rstrip(), "   F")
+
+    def test_tap_image(self):
+        result = compile_text("10 PRINT\n20 END\n")
+        image = tap.build_tap("TEST", result.code, start=ORG)
+        self.assertEqual(image[:4], b"\x16\x16\x16\x24")
+        files = tap.read_tap(image)
+        self.assertEqual(len(files), 1)
+        entry = files[0]
+        self.assertTrue(entry["autorun"])
+        self.assertEqual(entry["start"], ORG)
+        self.assertEqual(entry["end"], ORG + len(result.code) - 1)
+        self.assertEqual(entry["name"], "TEST")
+        self.assertEqual(entry["data"], result.code)
+
+    def test_unsupported_input_is_reported(self):
+        with self.assertRaises(BasicError) as caught:
+            compile_text("10 INPUT A\n")
+        self.assertIn("not supported", str(caught.exception))
+
+    def test_missing_line_is_reported(self):
+        with self.assertRaises(BasicError) as caught:
+            compile_text("10 GOTO 500\n")
+        self.assertIn("missing line", str(caught.exception))
+
+    def test_next_without_for(self):
+        with self.assertRaises(BasicError) as caught:
+            compile_text("10 NEXT I\n")
+        self.assertIn("NEXT without FOR", str(caught.exception))
+
+    def test_string_assignment_and_concat(self):
+        machine, _ = run_basic("""
+10 CLS
+20 A$="ORIC"
+30 B$=" AT"
+40 C$=A$+B$+"MOS"
+50 PRINT C$
+60 PRINT LEFT$(C$,4);"/";RIGHT$(C$,4);"/";MID$(C$,2,2)
+70 END
+""")
+        self.assertEqual(normalise(machine.screen_text()),
+                         ["ORIC ATMOS", "ORIC/TMOS/RI"])
+
+
+if __name__ == "__main__":
+    unittest.main()
