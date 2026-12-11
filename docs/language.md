@@ -204,15 +204,55 @@ a straight line from the cursor to `x,y` and leaves the cursor at `x,y`.
 `CIRCLE r` draws a circle of radius `r` centred on the current cursor.
 
 Coordinates outside the screen (x outside 0..239, y outside 0..199) are
-ignored; a radius above 199 is treated as 199. Graphics are monochrome: pixels
-are set in the current ink colour, with no `INK`, `PAPER` or `PATTERN`
-control, and there is no way to erase a pixel other than clearing the screen.
+ignored; a radius above 199 is treated as 199. There is no way to erase a
+single pixel other than clearing the screen.
 
-There is no `INK` statement, but colour can be set from BASIC with `POKE`: the
-first byte of every 40 byte bitmap row is the ULA attribute for that scanline,
-so `POKE $A000 + y*40, ink` recolours row `y` (ink 1 is red, 2 green, 3 yellow,
-4 blue, 5 magenta, 6 cyan, 7 white). [`examples/pacman.bas`](../examples/pacman.bas)
-uses that for its coloured maze, Pac-Man and ghosts.
+`POINT(x,y)` returns 1 when the pixel at `x,y` is set and 0 when it is clear,
+using the same addressing as `PLOT`, so `PLOT x,y: PRINT POINT(x,y)` prints 1.
+`SCRN$(x,y)` reads a character from the *text* screen (`$BB80`), not the
+bitmap, as on the Oric.
+
+### INK / PAPER
+
+```
+INK n
+PAPER n
+```
+
+`n` is masked to 0 (black) to 7 (white). An Oric
+bitmap row carries one attribute byte, so a row can only be drawn in one
+colour: `INK` sets the colour a graphics row is drawn in, `PAPER` sets the
+background colour of the row instead, and whichever of the two was used last
+on that row wins. Rows that have not been drawn since the colour changed keep
+their old attribute, so `INK 2: PLOT 10,10` colours row 10 green and leaves the
+rest of the screen alone. `HIRES` and `CLS` clear the screen to black.
+
+Because the attribute is the first byte of every 40 byte row, colour can still
+be set directly while drawing: `POKE $A000 + y*40, ink` recolours row `y`
+(1 red, 2 green, 3 yellow, 4 blue, 5 magenta, 6 cyan, 7 white).
+[`examples/pacman.bas`](../examples/pacman.bas) does its coloured maze, Pac-Man
+and ghosts that way.
+
+![Rows drawn with INK and PAPER](ink-paper.png)
+
+That image is the emulated screen after
+
+```
+10 HIRES
+20 INK 2:DRAW 60,10
+30 INK 4:DRAW 60,40:DRAW 10,40
+40 INK 6:PLOT 100,100:DRAW 140,140
+50 PAPER 3:PLOT 200,160:DRAW 230,190
+60 INK 7:PLOT 120,20:DRAW 160,20
+```
+
+and it shows the rule: each row takes the colour of the last `INK` or `PAPER`
+used on it, and rows that were not drawn keep the colour they had.
+
+### FILL
+
+`FILL` with no arguments fills the whole bitmap in the current ink colour (or
+clears it, in text mode, like `CLS`).
 
 Because the bitmap starts at `$A000`, a program that uses `HIRES` must end
 below `$A000`: the screen would otherwise overwrite the running code. `oc`
@@ -257,6 +297,29 @@ waits out the duration, then sets the channel volume to zero. `PLAY` must be
 given a string literal (not a variable), and the interpreter's tempo `T`,
 volume `V`, tie `&` and envelope `@` commands are not implemented.
 
+### CALL / WAIT
+
+```
+CALL address
+WAIT address,mask[,xor]
+```
+
+`CALL` calls the machine code at `address`; `A`, `X`, `Y` and the processor
+flags are saved and restored around the call, so only the routine's effect on
+memory is visible to BASIC. The routine must end with `RTS`.
+
+`WAIT` spins until `(PEEK(address) XOR xor) AND mask` is non-zero, `xor`
+defaulting to zero. Interrupts are disabled, so it sees whatever the keyboard
+hardware or a `POKE` from another part-time routine has left in memory.
+
+### RUN / NEW / LIST / CONT
+
+`RUN` reinitialises the runtime (variables, arrays, the `FOR`/`GOSUB` stacks,
+`DATA` and the string heap) and jumps to the first line of the program. `NEW`
+clears the screen and stops; the loader has already replaced the BASIC program,
+so there is nothing to forget. `LIST` and `CONT` compile to nothing: a compiled
+program has no BASIC text to list and no interrupted program to continue.
+
 ### END / STOP
 
 Stop the program. The runtime spins in a tight loop with interrupts disabled;
@@ -273,6 +336,15 @@ visible.
 | `SQR(x)` | square root, Newton iteration; negative input gives `?FC ERROR` |
 | `RND[(x)]` | pseudo-random fraction `0 <= r < 1`; the argument is ignored |
 | `PEEK(a)` | byte at address `a` |
+| `POS(x)` | current text column; the argument is ignored |
+| `FRE(x)` | bytes free between the end of the image and the bitmap (`$A000` in HIRES mode, `$B000` in text mode), clamped to 32767 |
+| `POINT(x,y)` | 1 if the bitmap pixel is set, otherwise 0 |
+| `SCRN$(x,y)` | the character at text row `y`, column `x`, as a string |
+| `SIN(x)` `COS(x)` `TAN(x)` `ATN(x)` | radians; `SIN`, `COS` and `TAN` reduce the argument modulo 2*pi and fold it into -pi..pi, `ATN` returns -pi/2 to pi/2 |
+| `EXP(x)` | e raised to `x` |
+| `LOG(x)` | natural logarithm; a value at or below zero gives `?FC ERROR` |
+| `PI` | 3.1415926, without brackets |
+| `TRUE` / `FALSE` | 1 and 0, without brackets |
 | `LEN(s$)` | characters in the string |
 | `ASC(s$)` | code of the first character, 0 for an empty string |
 | `VAL(s$)` | parses a leading signed decimal number, 0 if there is none |
@@ -326,13 +398,17 @@ stop:
 ## Differences from the interpreter, in one list
 
 * fixed point numbers instead of five-byte floats;
-* four fraction digits in `PRINT`;
+* four fraction digits in `PRINT`, and the trigonometry is accurate to about
+  one unit in the fourth decimal place rather than to five-byte float
+  precision;
 * full variable names, not two significant characters;
 * `INPUT` reads one variable per line rather than accepting a comma separated list;
-* colour and cassette/disk commands are compile errors;
+* cassette/disk commands and `TRON`/`TROFF` are compile errors, and `FILL`
+  takes no arguments; `LIST` and `CONT` do nothing;
 * `SOUND` and `PLAY` block until the note finishes and `PLAY` only accepts a
   literal string; tempo, volume and envelope commands are not implemented;
-* graphics are monochrome and `PLOT` always sets pixels;
+* a bitmap row is drawn in one colour (the Oric's single attribute byte), and
+  `PLOT` always sets pixels;
 * `AND`/`OR` convert to 16-bit integers (the interpreter uses 16-bit
   integers too, but floats are rounded differently);
 * `RND(x)` ignores `x`;

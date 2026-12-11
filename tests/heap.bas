@@ -1,0 +1,5 @@
+10 A$=""
+20 FOR I=1 TO 50
+30 A$=A$+"X"
+40 NEXT I
+50 PRINT "HEAPOK"

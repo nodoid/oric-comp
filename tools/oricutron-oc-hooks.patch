@@ -1,0 +1,276 @@
+diff --git a/gui_x11.c b/gui_x11.c
+index 971c852..96d9a85 100644
+--- a/gui_x11.c
++++ b/gui_x11.c
+@@ -38,6 +38,19 @@
+ 
+ #include <limits.h>   /* for INT_MAX */
+ 
++/* oc local patch: the X11 clipboard code below does not build against the
++   macOS SDK, where SDL's "Window" is an NSWindow.  The emulator is used
++   headlessly here, so provide the same entry points as stubs instead. */
++#if defined(__APPLE__)
++
++SDL_bool init_gui_native(struct machine *oric) { (void)oric; return SDL_TRUE; }
++void shut_gui_native(struct machine *oric) { (void)oric; }
++void gui_open_url(const char *url) { (void)url; }
++SDL_bool clipboard_copy(struct machine *oric) { (void)oric; return SDL_FALSE; }
++SDL_bool clipboard_paste(struct machine *oric) { (void)oric; return SDL_FALSE; }
++
++#else
++
+ static Display *display;
+ static Window window;
+ 
+@@ -342,3 +355,5 @@ SDL_bool clipboard_paste(struct machine *oric)
+   }
+   return SDL_TRUE;
+ }
++
++#endif /* !__APPLE__ */
+diff --git a/main.c b/main.c
+index 670b7cf..6dcbf83 100644
+--- a/main.c
++++ b/main.c
+@@ -1821,11 +1821,232 @@ void frameloop_normal(struct machine *oric, SDL_bool *framedone, SDL_bool *needr
+   }
+ }
+ 
++
++/* ------------------------------------------------------------------------
++** oc test hooks (local patch)
++**
++** ORIC_RUN=<tap>   load the machine-code tape and start it, skipping the ROM
++** ORIC_WARP=1      run as fast as the host allows
++** ORIC_DUMP=<n>    print the text screen (and ORIC_PEEK) at frame n
++** ORIC_PEEK=a,len  hex dump of memory at the dump point
++** ORIC_DUMP_AT=a,rows,cols  dump any screen page instead of $BB80
++** ORIC_SNAP=a,len,file      write raw memory to a file at the dump point
++** ORIC_MARK=a,v    stop when mem[a]==v, printing MARKER frame=.. cycles=..
++** ORIC_EXIT=1      quit once the dump has been printed
++*/
++static int oc_tap_load(const char *path, struct machine *oric, Uint16 *start)
++{
++  FILE *f = fopen(path, "rb");
++  int size, pos;
++  unsigned char *buf;
++
++  if(!f) return 0;
++  fseek(f, 0, SEEK_END);
++  size = (int)ftell(f);
++  fseek(f, 0, SEEK_SET);
++  if(size < 16) { fclose(f); return 0; }
++  buf = malloc(size);
++  if(!buf) { fclose(f); return 0; }
++  if(fread(buf, size, 1, f) != 1) { free(buf); fclose(f); return 0; }
++  fclose(f);
++
++  *start = 0;
++  pos = 0;
++  /* find the machine-code block and load it */
++  pos = 0;
++  while(pos < size)
++  {
++    unsigned type, startlo, starthi, endlo, endhi, len, i;
++    unsigned short addr;
++
++    if(buf[pos] != 0x16) { pos++; continue; }
++    while(pos < size && buf[pos] == 0x16) pos++;
++    if(pos >= size || buf[pos] != 0x24) continue;
++    pos++;
++    if(pos + 9 > size) break;
++    type    = buf[pos + 2];
++    endlo   = buf[pos + 4];
++    endhi   = buf[pos + 5];
++    startlo = buf[pos + 6];
++    starthi = buf[pos + 7];
++    pos += 9;
++    while(pos < size && buf[pos]) pos++;
++    pos++;
++    /* oc tape header: end high, end low, start high, start low */
++    addr = (unsigned short)((startlo << 8) | starthi);
++    len  = (((endlo << 8) | endhi) - addr) + 1;
++    if(type == 0x80 && len > 0 && len < 48000)
++    {
++      if(pos + len > (unsigned)size) len = size - pos;
++      for(i = 0; i < len; i++)
++        oric->mem[(addr + i) & 0xFFFF] = buf[pos + i];
++      if(!*start) *start = addr;
++      pos += len;
++    }
++    else
++    {
++      pos += len;
++    }
++  }
++
++  free(buf);
++  return (*start != 0);
++}
++
++static void oc_test_init(struct machine *oric)
++{
++  const char *run = getenv("ORIC_RUN");
++  Uint16 start = 0;
++
++  if(getenv("ORIC_WARP"))
++  {
++    warpspeed = SDL_TRUE;
++    oric->ay.soundon = SDL_FALSE;
++  }
++
++  if(run)
++  {
++    if(oc_tap_load(run, oric, &start))
++    {
++      oric->cpu.pc = start;
++      oric->cpu.sp = 0xFF;
++      printf("BOOT %04X\n", start);
++      fflush(stdout);
++    }
++    else
++    {
++      printf("BOOT FAILED\n");
++      fflush(stdout);
++      exit(2);
++    }
++  }
++}
++
++
++static const unsigned char oc_pal[8][3] = {
++  {  0,   0,   0}, {255,   0,   0}, {  0, 200,   0}, {255, 255,   0},
++  {  0,   0, 255}, {255,   0, 255}, {  0, 200, 200}, {255, 255, 255}
++};
++
++static void oc_render_hires(struct machine *oric, const char *path)
++{
++  FILE *f = fopen(path, "wb");
++  int x, y;
++
++  if(!f) return;
++  fprintf(f, "P6\n240 200\n255\n");
++  for(y = 0; y < 200; y++)
++  {
++    unsigned base = 0xA000 + y * 40;
++    unsigned char attr = oric->mem[base];
++    unsigned ink = attr & 7, paper = (attr >> 4) & 7;
++    unsigned char *row = &oric->mem[base];
++    for(x = 0; x < 240; x++)
++    {
++      unsigned char b = row[x / 6];
++      unsigned bit = 0x20 >> (x % 6);
++      const unsigned char *c = (b & bit) ? oc_pal[ink] : oc_pal[paper];
++      fputc(c[0], f); fputc(c[1], f); fputc(c[2], f);
++    }
++  }
++  fclose(f);
++  printf("RENDER %s\n", path);
++}
++
++static void oc_test_frame(struct machine *oric)
++{
++  static int dumped = 0;
++  const char *mark = getenv("ORIC_MARK");
++  const char *dump = getenv("ORIC_DUMP");
++
++  if(mark && mark[0])
++  {
++    unsigned a = 0, v = 0;
++    sscanf(mark, "%u,%u", &a, &v);
++    if(oric->mem[a & 0xFFFF] == (unsigned char)(v & 0xFF))
++    {
++      printf("MARKER frame=%d cycles=%d\n", oric->frames, 0);
++      fflush(stdout);
++      exit(0);
++    }
++  }
++
++  if(dump && dump[0] && !dumped && oric->frames >= atoi(dump))
++  {
++    const char *at = getenv("ORIC_DUMP_AT");
++    unsigned base = 0xBB80;
++    int rows = 28, cols = 40, row, col;
++
++    dumped = 1;
++    if(at)
++    {
++      sscanf(at, "%u,%d,%d", &base, &rows, &cols);
++      if(rows <= 0) rows = 28;
++      if(cols <= 0) cols = 40;
++    }
++    printf("SCREEN\n");
++    for(row = 0; row < rows; row++)
++    {
++      printf("|");
++      for(col = 0; col < cols; col++)
++      {
++        unsigned char ch = oric->mem[(base + row * cols + col) & 0xFFFF] & 0x7F;
++        printf("%c", (ch < 32) ? ' ' : ch);
++      }
++      printf("|\n");
++    }
++
++    if(getenv("ORIC_PEEK"))
++    {
++      unsigned a = 0, n = 64, i;
++      sscanf(getenv("ORIC_PEEK"), "%u,%u", &a, &n);
++      printf("PEEK %04X:", a);
++      for(i = 0; i < n; i++)
++      {
++        if((i % 16) == 0) printf("\n%04X:", (a + i) & 0xFFFF);
++        printf(" %02X", oric->mem[(a + i) & 0xFFFF]);
++      }
++      printf("\n");
++    }
++
++    if(getenv("ORIC_SNAP"))
++    {
++      unsigned a = 0, n = 0, i;
++      char path[1024];
++      FILE *f;
++      path[0] = 0;
++      sscanf(getenv("ORIC_SNAP"), "%u,%u,%1023[^\n]", &a, &n, path);
++      f = path[0] ? fopen(path, "wb") : NULL;
++      if(f)
++      {
++        for(i = 0; i < n; i++)
++        {
++          unsigned char b = oric->mem[(a + i) & 0xFFFF];
++          fwrite(&b, 1, 1, f);
++        }
++        fclose(f);
++        printf("SNAP %s %u\n", path, n);
++      }
++    }
++
++    if(getenv("ORIC_RENDER")) oc_render_hires(oric, getenv("ORIC_RENDER"));
++
++    fflush(stdout);
++    if(getenv("ORIC_EXIT"))
++    {
++      fflush(stdout);
++      exit(0);
++    }
++  }
++}
++
+ /* Tasks to do once per emulated frame */
+ void once_per_frame(struct machine *oric)
+ {
+   int i;
+ 
++  oc_test_frame(oric);
++
+   if(oric->diskautosave)
+   {
+     for(i=0; i<4; i++)
+@@ -2235,6 +2456,8 @@ int main(int argc, char* argv[])
+     load_keymap = SDL_FALSE;
+   }
+ 
++  oc_test_init(&ctx.oric);
++
+ #ifdef WWW
+   // save the context to a global
+   gCtx = &ctx;

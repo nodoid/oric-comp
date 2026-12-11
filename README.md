@@ -7,10 +7,11 @@ program does not need the BASIC ROM at run time: maths, strings, `PRINT`,
 are implemented by a small machine-code runtime linked into every image.
 
 ```
-$ python3 oc.py examples/hello.bas
+$ make
+$ ./build/oc examples/hello.bas
 oc: examples/hello.bas -> examples/hello.tap
     tape name   HELLO
-    load/run at $0500-$22E7 (7656 bytes)
+    load/run at $0500-$22B4 (7605 bytes)
     in Oricutron: insert the tape (it autoruns); on a real Oric: CLOADM""
 ```
 
@@ -23,8 +24,9 @@ with it; if it breaks, that is your problem.
 
 ## Requirements
 
-* Python 3.7 or newer. Nothing else — the 6502 assembler is part of the
-  project, so no cross-assembler or link step is needed.
+* A C99 compiler (`cc`) and `make`. Nothing else — the 6502 assembler is part
+  of the compiler, and the machine-code runtime is assembled by it while the
+  program is compiled, so no cross-assembler or link step is needed.
 * An Oric with 48K or more (Oric-1 48K, Atmos, Stratos; on a Telestrat use the
   Oric compatibility mode), or Oricutron.
 
@@ -33,11 +35,17 @@ with it; if it breaks, that is your problem.
 ```sh
 git clone <this repository> oric-comp
 cd oric-comp
-make                 # builds examples/*.bas into build/*.tap
-make test            # runs the full test suite
+make                 # builds build/oc and examples/*.bas into build/*.tap
+make test            # compiles every example and checks the error paths
 
-python3 oc.py examples/hello.bas -o build/hello.tap --asm build/hello.asm
+./build/oc examples/hello.bas -o build/hello.tap --asm build/hello.asm
 ```
+
+The string heap stops at `$A000` for a program that uses `HIRES` (so the
+bitmap is never overwritten) and at `$BB00` otherwise. A program that keeps
+its own data in high memory can lower the ceiling with `--heap HH`, the high
+byte of the first address it must not touch: `oc1` is built with
+`--heap 0xB7` because it writes generated code at `$B800`.
 
 ### Running in Oricutron
 
@@ -64,34 +72,33 @@ it. The screen clears or fills as the program directs.
 The same image can be written to a real cassette, or dragged into most Oric
 emulators; the format is the ordinary Oric-1/Atmos tape block format.
 
-## Oricutron on this machine
+## Oricutron for the tests
 
-Oricutron 1.2.0 (upstream commit `002279f`) is built from source in
-`build/vendor/oricutron` (gitignored) and installed as:
+`make emulator` clones Oricutron into `vendor/oricutron` (gitignored, never
+committed), applies [`tools/oricutron-oc-hooks.patch`](tools/oricutron-oc-hooks.patch),
+builds it with CMake and SDL2, and copies the ROMs from an installed copy
+(`ORICUTRON_ROMDIR`, default `/Applications/Oricutron/roms`). The patch is
+small and touches `main.c` (plus a macOS stub in `gui_x11.c`) so the test
+harness can run a compiled tape without typing `CLOADM""` into the ROM:
 
-* `/Applications/Oricutron/oricutron` — the binary, `oricutron.cfg`, `roms/`,
-  `images/`, the licence and the user guide.
-* `/opt/homebrew/bin/oricutron` — a launcher script on `PATH`.
+| Variable | Effect |
+| --- | --- |
+| `ORIC_RUN=<tape>` | load the machine-code block and start it at its load address, skipping the ROM |
+| `ORIC_WARP=1` | run as fast as the host allows |
+| `ORIC_DUMP=<frame>` | print the text screen at that frame (`ORIC_DUMP_AT=addr,rows,cols` for another page) |
+| `ORIC_PEEK=addr,len` | hex dump of memory at the dump point |
+| `ORIC_SNAP=addr,len,file` | write raw memory to a file at the dump point |
+| `ORIC_RENDER=file.ppm` | render the HIRES bitmap, with its row colours, to a PPM |
+| `ORIC_MARK=addr,value` | stop when `mem[addr]` holds that value, printing `MARKER frame=N` |
+| `ORIC_EXIT=1` | quit once the dump has been printed |
 
-The local patches to upstream are:
+`ORIC_RENDER` is how the screenshots in this README and in
+[docs/language.md](docs/language.md) were produced. The emulator needs the
+software renderer on this macOS/arm64 (`-R soft`); the tests pass that flag.
 
-* the macOS `chdir` in `main()` is gone, so relative tape and disk paths work;
-* a machine-code tape whose header carries the autorun flag is loaded directly
-  and started once the ROM has booted, instead of typing `CLOADM""` through the
-  queued key injection (which cannot produce the shifted quote and so always
-  failed with `?SYNTAX ERROR`).
-
-* `ORIC_TYPE="..."` types a scripted string into the ROM keyboard buffer once
-  BASIC is up, `ORIC_MARK="addr,value"` stops the emulator with
-  `MARKER frame=N cycles=C` when `mem[addr]` holds that value, `ORIC_WARP=1`
-  runs as fast as the host allows (frame counting is unchanged, so timing runs
-  stay valid) and `ORIC_DUMP=<frame>` prints the text screen at that frame for
-  debugging. The speed comparison in the Pac-Man section is scripted with
-  these variables.
-
-The installed configuration uses `rendermode = software`: the OpenGL renderer
-crashes in `libGL`'s `glMatrixMode` on this macOS/arm64, and `-R soft` selects
-the working renderer if you use your own config file.
+A stock Oricutron still works for playing the tapes by hand:
+`oricutron -m atmos -t build/hello.tap`, then `CLOADM""` at the BASIC prompt if
+your build does not autorun the tape.
 
 ## Demo
 
@@ -137,12 +144,15 @@ Keys are `A` left, `D` right, `W` up, `S` down.
 
 ![HIRES screen of the Pac-Man example](docs/pacman-hires.png)
 
+![The compiled game, rendered from the emulated bitmap by the test harness](docs/pacman-compiled.png)
+
 A HIRES program must end below `$A000`, because the bitmap it draws into starts
 there and would otherwise overwrite the running code. `oc` accepts images up to
-`$B000` and enforces the tighter limit itself for programs that contain
+`$B200` and enforces the tighter limit itself for programs that contain
 `HIRES`: one that grows past `$A000` is refused with
-`program is too large for HIRES: N bytes, ... (M over)`. This example is
-39,438 bytes and ends at `$9F0D`.
+`program is too large for HIRES: N bytes, ... (M over)`. This example is 29,268
+bytes and ends at `$7753`, comfortably inside the limit; the test suite checks
+the refusal with a padded program that is grown past `$A000`.
 
 ### Interpreted versus compiled speed
 
@@ -177,40 +187,104 @@ To reproduce either side, compile the timing build and run it, or type it into
 the ROM and run it:
 
 ```sh
-python3 oc.py examples/basic/pacman.bas -o build/pac-route.tap
+./build/oc examples/basic/pacman.bas -o build/pac-route.tap
 oricutron -m atmos -t build/pac-route.tap        # compiled, ~23 s of Oric time
 ```
 
-The same file runs unchanged in the Oric's own BASIC (`CLOAD`-free: type it in,
-or feed it with `ORIC_TYPE` as the measurement does). It is deliberately not in
+The same file runs unchanged in the Oric's own BASIC: type it in at the `READY`
+prompt, as the measurement did. It is deliberately not in
 `examples/` itself, so `make` and the test suite keep compiling only the
 compiled examples.
 
-Two notes on method. The timings above are emulator frames, and Oricutron
-counts 20,000 CPU cycles per 50 Hz frame; the bundled test model in
-`tests/emu6502.py` reports fewer cycles for the same code (roughly a third of
-Oricutron's count), so cycle figures from that model are only useful for
-comparing two programs inside it, not for absolute times. The typing overhead
-for the interpreted runs is removed by subtracting the boot-only run, and the
-"maze drawn" probe (`POKE 48581,1`) confirms each run reached the end of the
-route rather than stopping on an error.
+Two notes on method. The timings above are Oricutron frames of the same
+emulated machine, so both sides carry the same 20,000 cycles per 50 Hz frame
+and are directly comparable; they are emulated Oric time, not host time (with
+`ORIC_WARP=1` the emulator runs much faster than the real machine). The typing
+overhead for the interpreted runs is removed by subtracting the boot-only run,
+and the "maze drawn" probe (`POKE 48581,1`) confirms each run reached the end
+of the route rather than stopping on an error.
 
 For a Stratos/Telestrat in Oric mode, use the same tape — the compiler makes no
 ROM calls and does not depend on the machine's disk or banked systems.
+
+## Compiling on the Oric itself
+
+[`oric/oc1.bas`](oric/oc1.bas) is a compiler that runs on the Oric: it is
+itself a BASIC program, compiled by `oc` into a machine-code tape, and it
+compiles another (small) BASIC program into machine code in RAM and runs it
+with `CALL`. It handles `LET` and arithmetic expressions, `PRINT` of strings
+and numbers, `IF/THEN`, `GOTO`, `GOSUB`/`RETURN`, `FOR`/`NEXT`, `POKE`,
+`PEEK`, `CALL`, `CLS`, `END` and `REM`, with a shunting-yard expression
+compiler and a patch list for forward references. The code it produces calls
+the small helper library in [`asm/mini.asm`](asm/mini.asm) (assembled and
+poked in at `$BA00`), so `make mini` must have been run once.
+
+```sh
+make mini                                         # the helper library
+./build/oc oric/oc1.bas -o build/oc1.tap
+oricutron -m atmos -t build/oc1.tap
+```
+
+Set `DEMO=0` to type a program at the prompt instead of compiling the
+built-in demo.
+
+Memory map used by the generated program: code at `$B800`, strings at
+`$B900`, helper library at `$BA00`, variables at `$B700`, and the compiler is
+built with `--heap 0xB7` so its own string heap stops at `$B700` instead of
+overrunning the code it is generating.
+
+### Status: it runs
+
+`oc1` compiles its built-in demo (three lines of BASIC held in `DATA`), emits
+them at `$B800` and `CALL`s them, and the generated program prints `14`, `5`
+and `4` on separate lines: `2+3*4`, `10-3-2` and `7/2+7 MOD 2`. Getting there
+needed the temp stack at `$B700` to use absolute addressing (`AD`/`8D`, not
+the zero-page `A5`/`85`), `CALL` to jump to the trampoline at `$BB70` (`$B970`
+was a typo), the helper library assembled for the address it is poked at
+(`$BA00`, not `$9A00`), its number printer to preserve `X` across the divider
+while `mini_putc` must not use the string pointer as scratch, and the
+expression parser to keep the incoming operator across a reduction (it was
+overwritten by the operator being popped), reduce before pushing the new left
+operand, and rank comparisons below `+ -` and those below `* / MOD` in its
+precedence table.
+
+Known limits: the compiler image is 44,283 bytes, five short of the `$B200`
+limit `oc` enforces, so there is room for only a few lines of input and almost
+none for new features without shrinking something else. `PRINT` always ends
+with a newline -- a trailing `;` does not suppress it. Self-compilation is
+still out of reach. That needs two changes:
+
+* the parser must work on character codes in a numeric array rather than on
+  `MID$`/`LEFT$` substrings, so it allocates no strings at all;
+* the code generator should emit a compact threaded form interpreted by
+  `mini.asm`, which shrinks both the compiler and its output enough for two
+  copies to fit in 48 KB.
+
+`tests/run-tests.sh` builds `oc1` with `--heap 0xB7`, runs it on Oricutron and
+checks that its compiled demo prints `14`, `5` and `4` (seen as `1454` once the
+three rows are joined).
 
 ## What is compiled
 
 | Area | Supported |
 | --- | --- |
-| Statements | `PRINT` (`;` `,` `TAB` `SPC`), `LET`, `IF/THEN/ELSE`, `GOTO`, `GOSUB`, `RETURN`, `ON ... GOTO`, `ON ... GOSUB`, `FOR/NEXT/STEP`, `DIM`, `DATA`, `READ`, `RESTORE [line]`, `DEF FN`, `POKE`, `CLS`/`TEXT`, `REM`, `END`/`STOP` |
+| Statements | `PRINT` (`;` `,` `TAB` `SPC`), `LET`, `IF/THEN/ELSE`, `GOTO`, `GOSUB`, `RETURN`, `ON ... GOTO`, `ON ... GOSUB`, `FOR/NEXT/STEP`, `DIM`, `DATA`, `READ`, `RESTORE [line]`, `DEF FN`, `POKE`, `CLS`/`TEXT`, `REM`, `END`/`STOP`, `INK`, `PAPER`, `FILL`, `CALL`, `WAIT`, `RUN`, `NEW`, `LIST`, `CONT` |
 | Input | `INPUT` (with an optional prompt), `GET`, `KEY$` (non blocking key read) |
-| Graphics | `HIRES`, `PLOT`, `DRAW`, `CIRCLE` on the 240×200 Oric HIRES screen |
+| Graphics | `HIRES`, `PLOT`, `DRAW`, `CIRCLE`, `INK`, `PAPER`, `FILL`, `POINT(x,y)` on the 240×200 Oric HIRES screen |
 | Sound | `SOUND channel,period,duration` and `PLAY "music"` on the AY-3-8912 |
 | Numbers | signed 16.16 fixed point, 32 bit arithmetic: `+ - * / ^ MOD`, comparisons, bitwise `AND`/`OR`/`NOT` |
-| Strings | literals, `+` concatenation, comparisons, `LEN`, `ASC`, `VAL`, `CHR$`, `STR$`, `LEFT$`, `MID$`, `RIGHT$` |
-| Numeric functions | `ABS`, `SGN`, `INT`, `SQR`, `RND`, `PEEK` |
+| Strings | literals, `+` concatenation, comparisons, `LEN`, `ASC`, `VAL`, `CHR$`, `STR$`, `LEFT$`, `MID$`, `RIGHT$`, `SCRN$(x,y)` |
+| Numeric functions | `ABS`, `SGN`, `INT`, `SQR`, `RND`, `PEEK`, `POS`, `FRE`, `SIN`, `COS`, `TAN`, `ATN`, `EXP`, `LOG` |
+| Constants | `PI`, `TRUE`, `FALSE` |
 | Arrays | one and two dimensional, numeric and string |
 | Control | `ON` out of range falls through to the next statement, as on the Oric |
+
+The maths functions keep their 16.16 fixed point results to within a unit in
+the fourth decimal place (`SIN`, `COS`, `TAN`, `ATN`, `EXP`, `LOG` are
+computed on the Oric by a small series library). That library, and the code for
+`INK`/`PAPER`/`FILL`/`CALL`/`WAIT`/`POS`/`FRE`/`POINT`/`SCRN$`, is appended to
+the image only when a program uses it, so programs that do not pay for the
+space they do not need.
 
 A full reference, including exact semantics and deviations from the
 interpreter, is in [docs/language.md](docs/language.md). How the compiler and
@@ -218,17 +292,31 @@ runtime work is in [docs/internals.md](docs/internals.md).
 
 ### Not supported
 
-`FILL`, `INK`, `PAPER`, `CALL`, `LOAD`/`SAVE`,
-`CLOAD`/`CSAVE`, `LIST`/`RUN`/`NEW`, `TRON`/`TROFF`, `WAIT`, `SHOOT`/`ZAP`,
-and the trigonometric functions (`SIN`, `COS`, `TAN`, `ATN`, `EXP`, `LOG`) are
-rejected at compile time with a clear error naming the command. Nothing is
-silently mistranslated: if a program uses an unsupported statement the compile
-fails instead of producing code that misbehaves on the Oric.
+`LOAD`/`SAVE`, `CLOAD`/`CSAVE`, `TRON`/`TROFF` and `SHOOT`/`ZAP` are rejected
+at compile time with a clear error naming the command. A compiled program has
+no BASIC text to save and no variables to trace, `SHOOT`/`ZAP` are ROM sound
+effects, and SOUND/PLAY are the way to make noise.
 
-Graphics are monochrome: pixels are set in the current ink colour on a black
-background, with no `INK`/`PAPER`/`PATTERN` control. `PRINT` while in HIRES
-mode writes to the three text lines under the bitmap, and scrolling them is
-not supported.
+Some of the statements that are supported are simpler than the interpreter's,
+because the program is compiled rather than interpreted:
+
+* `INK n` and `PAPER n` (0–7) colour the bitmap from then on; `POKE`ing the
+  attribute byte of a row still works;
+* `FILL` takes no arguments: it fills the whole HIRES bitmap with the current
+  ink (in text mode it clears the screen, like `CLS`);
+* `CALL addr` calls the machine-code routine at `addr`, keeping `A`, `X`, `Y`
+  and the flags intact across the call;
+* `WAIT addr,mask[,xor]` waits until `(PEEK(addr) XOR xor) AND mask` is
+  non-zero;
+* `RUN` reinitialises the runtime and jumps to the first line, `NEW` clears the
+  screen and stops, and `LIST`/`CONT` compile to nothing — there is no BASIC
+  text to list and no interrupted program to continue.
+
+An Oric bitmap row carries a single attribute byte, so a row is drawn in one
+colour: the last `INK`/`PAPER` used on that row wins, and per-pixel `PATTERN`
+control is not possible. Graphics are otherwise the eight Oric colours.
+`PRINT` while in HIRES mode writes to the three text lines under the bitmap,
+and scrolling them is not supported.
 
 Other deliberate differences from the interpreter:
 
@@ -250,22 +338,31 @@ Other deliberate differences from the interpreter:
 ## Repository layout
 
 ```
-oc.py                  command line compiler
-oricbasic/lexer.py     BASIC tokeniser (keyword stuffing, hex, DATA, REM)
-oricbasic/parser.py    recursive descent parser producing an AST
-oricbasic/codegen.py   6502 code generation
-oricbasic/runtime.asm  6502 runtime library (assembled into every program)
-oricbasic/assembler.py self-contained two-pass 6502 assembler
-oricbasic/tap.py       Oric tape image writer/reader
-oricbasic/compiler.py  shared compile pipeline
-examples/              BASIC example programs
-tests/                 unit, runtime and end-to-end tests
-tests/emu6502.py       6502 emulator + Oric text screen used by the tests
-docs/                  language and internals documentation
+asm/runtime.asm        6502 runtime library (assembled into every program)
+asm/ext.asm             INK/PAPER/FILL/CALL/WAIT/POS/FRE/POINT/SCRN$ support
+asm/math.asm            SIN/COS/TAN/ATN/EXP/LOG, linked only when used
+asm/mini.asm            helper library poked in by oric/oc1.bas (make mini)
+oric/oc1.bas           on-Oric compiler (work in progress, see above)
+src/oc.h               shared declarations (tokens, AST, buffer, errors)
+src/lex.c              BASIC tokeniser (keyword stuffing, hex, DATA, REM)
+src/parse.c            recursive descent parser producing an AST
+src/gen.c              6502 code generation
+src/asm.c              self-contained 6502 assembler and tape writer
+src/main.c             command line
+tools/asmdump.c         assembles a routine into BASIC DATA lines (make mini)
+tools/oricutron-oc-hooks.patch  the emulator hooks the tests use
+tests/run-tests.sh      make test: compiles everything, runs the checks
+tests/features.bas      program covering the newer statements and functions
+tests/heap.bas          heap ceiling check (with heaptiny.bas, the failure)
+examples/               BASIC example programs
+docs/                   language and internals documentation
 ```
 
-`make` writes intermediate listings and binaries to `build/`, which is ignored
-by git (along with `__pycache__` and object files).
+The runtime sources are embedded in the `oc` binary as C string literals by
+the `Makefile`, so the compiler is a single self-contained executable: it needs
+no external assembler, no cross-compiler and no files on disk at run time.
+`make` writes the compiler, the example tapes and the intermediate listings to
+`build/`, which is ignored by git (along with object files).
 
 ## Testing
 
@@ -273,16 +370,28 @@ by git (along with `__pycache__` and object files).
 make test
 ```
 
-The tests assemble the runtime, compile BASIC programs, write tape images,
-reload them and execute the machine code on the bundled 6502 emulator,
-comparing what appears in emulated Oric screen memory and HIRES bitmap. That
-exercises the lexer, parser, code generator, assembler, tape writer and runtime
-together, including the keyboard matrix (simulated VIA/PSG) for `INPUT`.
+`make test` runs `tests/run-tests.sh`, which compiles every program in
+`examples/`, `tests/` and `oric/`, then checks that the statements that are
+deliberately unsupported (`LOAD`, `SAVE`, `CLOAD`, `CSAVE`, `TRON`, `TROFF`,
+`SHOOT`, `ZAP`) are refused with the right message, and that a HIRES program
+which would grow into the bitmap at `$A000` is rejected. That exercises the
+lexer, parser, code generator, assembler and tape writer together on every
+example, including `examples/pacman.bas` and the padded program that must be
+refused.
 
-If Oricutron is installed, `ORICUTRON=/path/to/oricutron make test` also boots
-the real emulator with a compiled tape and fails if it rejects the image or
-crashes; without Oricutron present the test is skipped.
+When `vendor/oricutron/oricutron` exists (built by `make emulator`) the script
+also runs the programs on the emulator and checks what they produce:
 
-The compiler and its runtime have been run end to end in Oricutron on this
-machine: the tape autoruns into `$0500` and the example programs draw their
-text and HIRES screens there as well as in the bundled emulator.
+* `hello.bas`, `arrays.bas` and `tests/features.bas` must print their expected
+text, which covers `INK`, `POINT`, `FILL`, the maths functions, `CALL`, `WAIT`,
+`FRE`, `POS`, `LIST`/`CONT`, `RUN` and `NEW`;
+* `tests/heap.bas` must print `HEAPOK` at the default ceiling, and
+  `tests/heaptiny.bas`, compiled with `--heap 0x10`, must stop with the `?OS
+  ERROR` heap check instead;
+* `oric/oc1.bas` must compile its built-in demo and print `1454` on the screen,
+  i.e. the three results `14`, `5` and `4` on separate rows;
+* `examples/pacman.bas` must have a blue maze row above the middle of the
+  screen and a green one below it, checked by reading the bitmap attributes.
+
+Without that build (or without its ROMs) the screen checks are skipped and the
+compile checks still run.

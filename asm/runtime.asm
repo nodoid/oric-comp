@@ -1,5 +1,5 @@
 ; ---------------------------------------------------------------------------
-; oc runtime - support code for programs compiled by oc.py
+; oc runtime - support code for programs compiled by oc
 ;
 ; Numbers are signed 16.16 fixed point, stored little-endian in four bytes.
 ; Strings are NUL terminated, allocated upwards from heap_start and never
@@ -27,9 +27,13 @@ rt_dst  = $FC
 rt_src  = $FE
 rt_bufp = $E8
 rt_data_ptr = $EA
+rt_pixptr = $E6
 
 rt_screen   = $BB80
-rt_heap_max = $B000
+; Default heap ceiling high byte; the compiler stub sets rt_heap_hi for each
+; program: $BB in text mode (the screen starts at $BB80) and $A0 in HIRES
+; mode (the bitmap starts at $A000).
+rt_heap_max = $BB
 rt_attr     = $BFE0
 
 ; ---------------------------------------------------------------------------
@@ -1357,7 +1361,7 @@ rt_alloc_nc:
         inc rt_heap+1
 rt_alloc_nc2:
         lda rt_heap+1
-        cmp #>rt_heap_max
+        cmp rt_heap_hi
         bcc rt_alloc_ok
         jmp rt_err_os
 rt_alloc_ok:
@@ -2766,6 +2770,16 @@ rt_sp_div6_done:
         lda #0
         sta rt_ia2+1
         jsr rt_mul16
+        ; Pixel x is bit (x mod 6) of byte x/6 of its 40 byte row.  The first
+        ; byte of a row is also the ULA attribute, so pixels 0-5 of a row share
+        ; it with the colour: that is the Oric's own quirk, not a shortcut.
+        lda rt_ia
+        clc
+        adc #$00
+        sta rt_pixptr
+        lda rt_ia+1
+        adc #$A0
+        sta rt_pixptr+1
         lda rt_ia
         clc
         adc rt_icol
@@ -2780,12 +2794,32 @@ rt_sp_div6_done:
         lda rt_ia+1
         adc #$A0
         sta rt_ptr+1
+        ; Colour the row when the program has used INK or PAPER.
+        lda rt_ink_set
+        beq rt_sp_pixel
+        lda rt_paper
+        beq rt_sp_ink
+        ora #$10
+        jmp rt_sp_have
+rt_sp_ink:
+        lda rt_ink
+rt_sp_have:
+        sta rt_attr_byte
+rt_sp_pixel:
         ldy rt_irem
         lda rt_pixel_masks,y
         ldy #0
         ora (rt_ptr),y
         ora #$40
         sta (rt_ptr),y
+        ; Pixels 0-5 of a row share the attribute byte, so put the colour back
+        ; afterwards when the program has used INK or PAPER: the pixel cannot
+        ; exist there anyway, and the row keeps the colour it was drawn in.
+        lda rt_ink_set
+        beq rt_sp_done
+        lda rt_attr_byte
+        ldy #0
+        sta (rt_pixptr),y
 rt_sp_done:
         rts
 
@@ -3273,6 +3307,7 @@ rt_cursor_x  .res 1
 rt_cursor_y  .res 1
 rt_scroll_x  .res 1
 rt_heap      .res 2
+rt_heap_hi   .res 1
 rt_num_buf   .res 16
 rt_leading   .res 1
 rt_digit     .res 1
@@ -3344,3 +3379,8 @@ rt_cyy      .res 2
 rt_cerr     .res 2
 rt_cr       .res 2
 rt_ctmp     .res 2
+
+rt_ink       .res 1
+rt_paper     .res 1
+rt_ink_set   .res 1
+rt_attr_byte .res 1

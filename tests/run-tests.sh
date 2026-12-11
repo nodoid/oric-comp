@@ -1,0 +1,140 @@
+#!/bin/sh
+# Compile the examples and the feature test, then run them on Oricutron.
+#
+#   make test
+#   ORICUTRON=/path/to/oricutron make test
+#
+# Oricutron is only needed for the screen checks; without it the script still
+# checks that every program compiles and that unsupported statements are
+# rejected.
+
+set -u
+cd "$(dirname "$0")/.." || exit 1
+
+OC=build/oc
+[ -x "$OC" ] || { echo "tests: build the compiler first (make)"; exit 1; }
+
+tmp=${TMPDIR:-/tmp}/oc-tests.$$
+mkdir -p "$tmp" || exit 1
+trap 'rm -rf "$tmp"' EXIT
+
+status=0
+fail() { echo "FAIL: $*"; status=1; }
+
+# --- unsupported statements are rejected ------------------------------------
+for kw in LOAD SAVE CLOAD CSAVE TRON TROFF SHOOT ZAP; do
+    printf '10 %s\n' "$kw" > "$tmp/k.bas"
+    if "$OC" "$tmp/k.bas" -o "$tmp/k.tap" > "$tmp/k.log" 2>&1; then
+        fail "$kw was accepted"
+    elif ! grep -q "$kw is not supported" "$tmp/k.log"; then
+        fail "$kw: unexpected error: $(cat "$tmp/k.log")"
+    fi
+done
+
+# --- everything compiles ----------------------------------------------------
+for f in examples/*.bas tests/*.bas oric/*.bas; do
+    name=$(basename "$f" .bas)
+    heap=""
+    # oc1 puts its generated code at $B800, so its heap must stop below that.
+    [ "$name" = oc1 ] && heap="--heap 0xB7"
+    if "$OC" "$f" -o "$tmp/$name.tap" $heap > "$tmp/$name.log" 2>&1; then
+        [ -s "$tmp/$name.tap" ] || fail "$name produced an empty tape"
+    else
+        fail "$f did not compile: $(cat "$tmp/$name.log")"
+    fi
+done
+
+# --- a HIRES program that would overwrite the bitmap is refused -------------
+{
+    echo "10 HIRES"
+    i=20
+    while [ $i -lt 4810 ]; do
+        echo "$i PRINT \"PADDING LINE $i WITH ENOUGH TEXT TO GROW THE IMAGE\""
+        i=$((i + 10))
+    done
+} > "$tmp/big.bas"
+if "$OC" "$tmp/big.bas" -o "$tmp/big.tap" > "$tmp/big.log" 2>&1; then
+    fail "an oversized HIRES program was accepted"
+elif ! grep -q "too large for HIRES" "$tmp/big.log"; then
+    fail "oversized HIRES: unexpected error: $(cat "$tmp/big.log")"
+fi
+
+# --- screen checks on Oricutron --------------------------------------------
+# These need an Oricutron build with the oc test hooks (ORIC_RUN, ORIC_DUMP,
+# ...).  `make emulator` puts one in vendor/oricutron; ORICUTRON can point at
+# another.  Without one, or without its ROMs, the checks are skipped.
+EMU=""
+EMU_DIR=""
+if [ -n "${ORICUTRON:-}" ] && [ -x "${ORICUTRON}" ]; then
+    EMU=$ORICUTRON
+    [ -n "${ORICUTRON_DIR:-}" ] && EMU_DIR=$ORICUTRON_DIR
+elif [ -x vendor/oricutron/oricutron ] && [ -f vendor/oricutron/roms/basic11b.rom ]; then
+    EMU=$PWD/vendor/oricutron/oricutron
+    EMU_DIR=$PWD/vendor/oricutron
+fi
+
+run_screen() {   # <program> <dump frame> <expected string>...
+    prog=$1
+    frame=$2
+    shift 2
+    name=$(basename "$prog" .bas)
+    out=$tmp/$name.out
+    ( cd "${EMU_DIR:-.}" && SDL_AUDIODRIVER=dummy ORIC_WARP=1 ORIC_DUMP=$frame \
+        ORIC_EXIT=1 ORIC_RUN="$tmp/$name.tap" \
+        perl -e 'alarm 120; exec @ARGV' "$EMU" -m atmos -R soft ) \
+        > "$out" 2>/dev/null
+    if ! grep -q '^|' "$out"; then
+        fail "$name: Oricutron produced no screen dump"
+        return
+    fi
+    screen=$(grep '^|' "$out" | tr -d '|' | tr -d ' ' | tr -d '\n')
+    for want in "$@"; do
+        case $screen in
+            *"$want"*) ;;
+            *) fail "$name: expected '$want' on screen" ;;
+        esac
+    done
+}
+
+if [ -z "$EMU" ]; then
+    echo "tests: no instrumented Oricutron (run make emulator), skipping the screen checks"
+else
+    run_screen examples/hello.bas 400 \
+        "HELLOFROMOC" "1SQUAREDIS1" "5SQUAREDIS25" "DONE"
+    run_screen examples/arrays.bas 400 "FIRSTAGAIN" "FNX(7)=50" "LEN="
+    run_screen tests/features.bas 900 \
+        "INK=5/PT=1/0/1" "PI=3.1415/SIN=0/COS=1" "ATN=.7854/EXP=2/LOG=.6931" \
+        "TAN=0/TRUE=1/FALSE=0" "CALL=OK" "WAIT=OK" "FRE=1/POS=1" \
+        "LIST/CONT=OK" "RUN=OK"
+    # The heap ceiling is per program: the default works, a deliberately tiny
+    # one must fail with the runtime error.
+    "$OC" tests/heap.bas -o "$tmp/heap.tap" > /dev/null 2>&1
+    "$OC" tests/heaptiny.bas -o "$tmp/heaptiny.tap" --heap 0x10 > /dev/null 2>&1
+    run_screen tests/heap.bas 300 "HEAPOK"
+    run_screen tests/heaptiny.bas 300 "?OSERROR"
+
+    # oc1 runs: it compiles its built-in demo (2+3*4, 10-3-2, 7/2+7 MOD 2) and
+    # the generated program prints 14, 5 and 4, one per line.
+    run_screen oric/oc1.bas 300 "1454"
+
+    # Pac-Man: the maze is blue above the middle and green below it, so check
+    # the attribute byte of two rows of the bitmap.
+    ( cd "${EMU_DIR:-.}" && SDL_AUDIODRIVER=dummy ORIC_WARP=1 ORIC_DUMP=1000 \
+        ORIC_SNAP="40960,8000,$tmp/pacman.bin" ORIC_EXIT=1 \
+        ORIC_RUN="$tmp/pacman.tap" \
+        perl -e 'alarm 120; exec @ARGV' "$EMU" -m atmos -R soft ) \
+        > "$tmp/pacman.out" 2>/dev/null
+    if [ -f "$tmp/pacman.bin" ]; then
+        blue=$(od -An -tu1 -j1200 -N1 "$tmp/pacman.bin" | tr -d ' ')
+        green=$(od -An -tu1 -j6000 -N1 "$tmp/pacman.bin" | tr -d ' ')
+        [ "$blue" = 4 ] || fail "pacman: row 30 attribute is '$blue', expected blue (4)"
+        [ "$green" = 2 ] || fail "pacman: row 150 attribute is '$green', expected green (2)"
+    else
+        fail "pacman: no bitmap snapshot"
+    fi
+fi
+
+if [ $status -eq 0 ]; then
+    echo "all tests passed"
+fi
+exit $status

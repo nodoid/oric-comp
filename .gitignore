@@ -11,3 +11,6 @@ build/
 
 # macOS
 .DS_Store
+
+# Vendored emulator and its ROMs (build it with: make emulator)
+vendor/

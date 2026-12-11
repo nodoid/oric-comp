@@ -8,19 +8,37 @@ conventions, the tape format, and the test strategy.
 
 ```
 BASIC text
-  -> oricbasic.lexer.tokenize      tokens, with keyword stuffing undone
-  -> oricbasic.parser.parse        AST (statements and expressions)
-  -> oricbasic.codegen.generate    one assembly source text
-  -> oricbasic.assembler           machine code + symbol table
-  -> oricbasic.tap.build_tap       Oric tape image
+  -> src/lex.c       tokens, with keyword stuffing undone
+  -> src/parse.c     AST (statements and expressions)
+  -> src/gen.c       one assembly source text
+  -> src/asm.c       machine code + symbol table, then the tape image
+  -> src/main.c      command line, size checks, output files
 ```
 
-Everything is pure Python; there is no external assembler, linker or C
-compiler in the build path. The assembler is a two-plus pass design with an
+`oc` is a single C99 program; there is no external assembler, linker or
+interpreter in the build path. The assembler is a multi-pass design with an
 iterative layout loop: each pass computes label addresses, then the loop
 repeats until the symbol table and encoding are stable. Branches that cannot
 reach their target as a relative branch are widened permanently to an inverted
-branch over an absolute `JMP`; because widths only grow, the layout converges.
+branch over an absolute `JMP`; because widths only grow, the layout converges
+(ten passes are allowed, and every program in `examples/` and `tests/`
+converges in two).
+
+### Runtime modules
+
+The 6502 runtime is kept in `asm/` and is embedded in the compiler as C string
+literals by the `Makefile` (`build/*_blob.c`), so the binary is self-contained.
+It is split so an image only pays for what it uses:
+
+| Module | Linked when |
+| --- | --- |
+| `asm/runtime.asm` | always |
+| `asm/ext.asm` | the program uses `INK`, `PAPER`, `FILL`, `CALL`, `WAIT`, `POS`, `FRE`, `POINT` or `SCRN$` |
+| `asm/math.asm` | the program uses `SIN`, `COS`, `TAN`, `ATN`, `EXP` or `LOG` |
+
+That matters because a HIRES program has to fit below the bitmap at `$A000`:
+`examples/pacman.bas` uses neither module and compiles to 39,485 of the 39,680
+bytes available.
 
 ## Memory map of a compiled program
 
@@ -31,16 +49,21 @@ The image is loaded at `$0500` and executed there.
 | `$0500` | entry stub: `SEI`, `CLD`, reset stack, set heap and DATA pointers, `JSR rt_init`, jump to the first BASIC line |
 | after the stub | code for each BASIC line, in source order, with `L_<line>` labels |
 | | compiled `DEF FN` bodies (`FN_<name>`) |
-| | the runtime (`oricbasic/runtime.asm`) |
+| | the runtime (`asm/runtime.asm`), then `asm/ext.asm` and `asm/math.asm` when used |
 | | scalar variables (`v_<name>`, 4 bytes numeric or 2 bytes string) |
 | | arrays (`a_<name>`), statically sized from `DIM` or the default ten |
 | | string literals (`s_<n>`), NUL terminated |
 | | the `DATA` table and the `RESTORE line` index |
 | | `heap_start:` — string heap grows up from here |
 
-The heap and the whole image must stay below `$B000`, leaving room for the
-text screen at `$BB80` and the ROM workspace. Programs larger than about 43K
-are rejected at compile time.
+The heap does not run to the end of memory: the stub sets `rt_heap_hi`, the
+high byte of the first address the heap must not reach, before calling
+`rt_init`. `rt_alloc` fails with `?OS ERROR` once `rt_heap` would cross it.
+The compiler emits `$A0` for a program that uses `HIRES` (so the bitmap at
+`$A000` is safe) and `$BB` otherwise (so text programs get everything up to
+the screen at `$BB80`); `--heap HH` overrides both, which is what lets `oc1`
+reserve `$B700`-$BB00 for the code it generates while it runs. `rt_heap_max`
+is only the default high byte quoted in the runtime's own tables.
 
 Other memory used at run time:
 
@@ -165,7 +188,17 @@ whose bits 5 and 6 are both clear would be a serial attribute to the ULA, so
 every pixel byte keeps bit 6 set and a cleared screen is filled with `$40`.
 
 `rt_set_pixel` divides x by six by repeated subtraction, computes the row
-offset with `rt_mul16`, ORs in the mask and stores the byte. `rt_draw` is a
+offset with `rt_mul16`, ORs in the mask and stores the byte. Pixel `x` is bit
+`x mod 6` of byte `x/6` of its 40 byte row, which is what the ULA expects; the
+first of those bytes is also the row's attribute, so pixels 0 to 5 of a row
+share a byte with the colour, as they do on the real machine. Once a program
+has used `INK` or `PAPER`, `rt_set_pixel` also writes the row's attribute (the
+ink, or `$10` OR the paper colour when paper was chosen last) before setting
+the bit. Programs
+that never use `INK`/`PAPER` leave attributes untouched, so a program that
+`POKE`s its own colours, like Pac-Man, keeps working, and the `rt_ink_set` flag
+is what distinguishes the two cases. `rt_point` uses the same addressing and
+mask table, so it always agrees with `PLOT`. `rt_draw` is a
 Bresenham line using a signed 16 bit error term (`rt_cmp_signed` compares the
 values, `rt_dx`/`rt_dy`/`rt_sx`/`rt_sy` hold the deltas and directions) and
 leaves the cursor at the end point. `rt_circle` is the midpoint circle
@@ -235,50 +268,98 @@ Stratos/Telestrat running Oric software.
 
 ## Tests
 
-`tests/emu6502.py` is a small NMOS 6502 interpreter with a model of the Oric
-text screen at `$BB80` (screen memory is pre-filled with spaces like a freshly
-booted machine). It is deliberately independent of the compiler's opcode
-tables. It is not cycle accurate and does not model the disk or cassette
-hardware, because compiled programs do not use them.
+`make test` runs `tests/run-tests.sh`, which needs only the compiler it has
+just built:
 
-The emulator also models the small part of the hardware the runtime touches:
-writes to `$0300` latch the keyboard row, reads of `$0300` return the sense
-bit for the scheduled key events, and `$030F`/`$030C` drive a 16 register
-PSG model (register numbers and data are distinguished by the previous value
-of the control register), so column selection and sound register writes can
-both be checked. `Machine.type_text()` schedules press/release windows in CPU cycles,
-which is how `INPUT`, `GET` and `KEY$` are tested without a GUI.
+1. each statement that is deliberately unsupported (`LOAD`, `SAVE`, `CLOAD`,
+   `CSAVE`, `TRON`, `TROFF`, `SHOOT`, `ZAP`) must fail with the message that
+   names it, and a generated program that would grow a HIRES image past
+   `$A000` must be refused;
+2. every program in `examples/` and `tests/` must compile to a non-empty tape,
+   which exercises the lexer, parser, code generator, assembler and tape
+   writer on real sources, including the large Pac-Man program;
+3. if `vendor/oricutron/oricutron` exists (built by `make emulator`), the
+   programs are booted there and their output is checked: `hello.bas`,
+   `arrays.bas` and `tests/features.bas` for their text, `oric/oc1.bas` for the
+   lines its on-Oric compilation produces, and `examples/pacman.bas` for the
+   attribute bytes of two maze rows (blue above the middle, green below).
+   Without that build the step is skipped and says so, so the suite still runs
+   on a machine with no emulator.
 
-`tests/test_oricutron.py` is optional: when `ORICUTRON` is set (or `oricutron`
-is on `PATH`) it boots the real emulator with a generated tape under the dummy
-SDL driver and fails if the emulator exits or rejects the image. It skips
-when the emulator or its ROMs are missing. The installed Oricutron build
-autoruns machine-code tapes, so the same tape path is exercised that a user
-sees, not just tape acceptance.
+The emulator is used through a small patch to its `main.c` (see the README):
+`ORIC_RUN` loads a machine-code tape and starts it at its load address instead
+of booting the ROM, `ORIC_DUMP` prints a screen page at a given frame,
+`ORIC_SNAP` writes memory to a file and `ORIC_RENDER` turns the bitmap into a
+PPM with the row attributes applied. That is enough to check real 6502
+execution of the generated code without a keyboard or a display.
 
-The suite has three layers:
+`tests/features.bas` is the behaviour test for the newer statements and
+functions: it draws with `INK`, checks the attribute byte with `PEEK`, round
+trips `PLOT`/`POINT`, runs `FILL`, calls a one-byte `RTS` through `CALL`, waits
+on a byte it has just poked, prints `PI`, `TRUE`, `FALSE`, `FRE` and `POS`, and
+finishes with `RUN` (guarded so it restarts once) and `NEW`, printing a marker
+after each so a screen check can see that they jumped where they should.
 
-1. `tests/test_assembler.py`-style coverage comes indirectly through every
-   other test: each compile exercises the assembler and breaks if a label is
-   missing or a branch cannot be encoded.
-2. `tests/test_runtime.py` assembles the runtime with hand-written drivers to
-   test arithmetic, formatting, strings and function evaluation in isolation.
-3. `tests/test_compile.py` and `tests/test_examples.py` compile BASIC, build a
-   tape image, decode it again, load the payload and run it to the runtime's
-   halt loop, comparing screen text.
+## The on-Oric compiler
+
+`oric/oc1.bas` is the start of a self-hosted toolchain: a BASIC program,
+compiled by `oc`, that compiles BASIC on the Oric. It works in one pass over
+the source lines:
+
+1. **read** the source into `S$()` — from `DATA` for the built-in demo, or from
+   `INPUT` when `DEMO=0`;
+2. **parse and emit** line by line: each statement is recognised by its first
+   character and then by one `MID$` comparison, and translated into 6502 code
+   emitted through short string templates (`E$="..." / GOSUB 5000`).  This
+   keeps the emitter tiny: a byte of output costs about 13 bytes of compiler
+   code instead of the 34 it cost when each byte was poked separately;
+3. **expressions** use a shunting-yard loop over an operator stack (`OP()`),
+   with `ACC` in `$10/$11` and a temporary in `$12/$13`.  Pending operators
+   are reduced before the new left operand is pushed, and the precedence table
+   (`7400`) ranks comparisons below `+ -` and those below `* / MOD`, so
+   `2+3*4` is 14; `GOTO`/`GOSUB`/`IF` targets go through a patch list
+   (`PP()`/`PT()`) resolved after the last line;
+4. **run** the result with `CALL 47104`.
+
+The generated code calls the helper library in `asm/mini.asm` (`make mini`),
+which provides CLS, character output, decimal printing, multiply, divide and
+modulo.  Variables live at `$B700`, loop limits at `$B780`, the generated code
+at `$B800` and its strings at `$B900`.
+
+### Why it cannot compile itself yet
+
+The on-Oric compiler keeps its generated code at `$B800` and pokes the helper
+library at `$BA00`, so it is built with `--heap 0xB7`; `asm/mini.asm` must be
+assembled for base `$BA00` (that is what `make mini` does) because its internal
+`JSR`s are absolute.
+
+At 43 KB there is no room left for the runtime's string heap (it grows upwards
+from the end of the program and is never freed), so `oc1` compiles only a few
+statements.  Two changes are needed before it can compile itself:
+
+* parse character codes from a numeric array instead of `MID$` substrings, so
+  the compiler allocates no strings;
+* emit a threaded form interpreted by `mini.asm`, so the compiler and its
+  output are each small enough that both fit in 48 KB at once.
 
 ## Extending the compiler
 
 To add a function:
 
-1. Add the identifier to `FUNCTION_KEYWORDS` in `oricbasic/lexer.py`.
-2. Implement it in `CodeGen.gen_num_func` (numeric) or `gen_str` (string).
-3. Write the 6502 routine in `oricbasic/runtime.asm`, respecting the `rt_ra`,
-   `rt_ia`, `rt_sa` conventions.
-4. Add a test to `tests/test_compile.py`.
+1. Add the identifier to the keyword table in `src/lex.c` (the
+   `function_keywords` array, so it is stuffed like `CHR$` or `SIN`).
+2. Parse it in `src/parse.c`: functions with arguments belong to the
+   `parse_func` table, constants without brackets (`PI`, `TRUE`, `KEY$`) to the
+   `no_argument` list.
+3. Implement it in `src/gen.c`: `gen_num_func` for a numeric result, the
+   `SCRN$` branch for a string, emitting `jsr` to a runtime routine.
+4. Write the 6502 routine in `asm/runtime.asm` (or `asm/ext.asm` if only a few
+   programs need it, setting the corresponding `uses_*` flag), respecting the
+   `rt_ra`, `rt_ia`, `rt_sa` conventions.
+5. Compile a program that uses it and check the result in Oricutron.
 
-Statements follow the same pattern: a `stmt_<NAME>` parser method returning an
-AST node, a `do_<Node>` method in the code generator, and runtime support if
+Statements follow the same pattern: a branch in `src/parse.c` that builds the
+AST node, a `case` in `src/gen.c` that emits the code, and runtime support if
 needed.
 
 ## Known limitations
@@ -291,4 +372,6 @@ needed.
 * `GOTO` into a loop body bypasses the `FOR` record, and leaving a subroutine
   with `GOTO` leaks its return address. Both are classic compiled-BASIC
   limitations and are documented rather than hidden.
-* Colour and cassette/disk commands are rejected at compile time.
+* Cassette/disk commands, `TRON`/`TROFF` and `SHOOT`/`ZAP` are rejected at
+  compile time; `LIST` and `CONT` compile to nothing and `FILL` takes no
+  arguments.
