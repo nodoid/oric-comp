@@ -20,7 +20,8 @@ from .lexer import BasicError
 from .parser import (
     ArrayRef, Assign, BinOp, Circle, Cls, Data, DefFn, Dim, Draw, End, FNCall,
     For, FuncCall, Get, Gosub, Goto, Hires, If, Input, Next, Nop, Number,
-    OnJump, Plot, Poke, Print, Read, Restore, Return, StringLit, UnOp, VarRef,
+    OnJump, Play, Plot, Poke, Print, Read, Restore, Return, Sound, StringLit,
+    UnOp, VarRef,
 )
 
 RUNTIME_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -28,6 +29,58 @@ RUNTIME_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 ORG = 0x0500
 
 STRING_FUNCS = {"CHR$", "STR$", "LEFT$", "MID$", "RIGHT$", "KEY$"}
+
+# PLAY: note names to semitones above C, and length digits to ticks (1/50 s).
+NOTE_SEMITONES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+NOTE_LENGTHS = {1: 16, 2: 8, 3: 6, 4: 4, 5: 3, 6: 2, 7: 2, 8: 1}
+
+
+def parse_music(text, line=None):
+    """Turn a PLAY string into [(period or None for a rest, ticks)].
+
+    Accepts notes A-G with an optional #, + or - suffix, a length digit 1-8
+    (default 4), R for a rest and O1-O6 for the octave (default 4).
+    """
+    music = text.upper().replace(" ", "")
+    notes = []
+    octave = 4
+    length = 4
+    index = 0
+    while index < len(music):
+        char = music[index]
+        if char == "O":
+            index += 1
+            if index >= len(music) or not music[index].isdigit():
+                raise BasicError("PLAY needs an octave digit after O", line)
+            octave = int(music[index])
+            if not 1 <= octave <= 6:
+                raise BasicError("PLAY octave must be 1 to 6", line)
+            index += 1
+            continue
+        if char != "R" and char not in NOTE_SEMITONES:
+            raise BasicError(
+                "PLAY only understands notes A-G, R, O<octave> and lengths 1-8",
+                line)
+        semitone = NOTE_SEMITONES.get(char, 0)
+        index += 1
+        if index < len(music) and music[index] in "#+-":
+            if char == "R":
+                raise BasicError("PLAY cannot sharpen a rest", line)
+            semitone += 1 if music[index] in "#+" else -1
+            index += 1
+        if index < len(music) and music[index].isdigit():
+            length = int(music[index])
+            if length not in NOTE_LENGTHS:
+                raise BasicError("PLAY lengths run from 1 to 8", line)
+            index += 1
+        ticks = NOTE_LENGTHS[length]
+        if char == "R":
+            notes.append((None, ticks))
+            continue
+        frequency = 440.0 * 2.0 ** ((octave - 4) + (semitone - 9) / 12.0)
+        period = int(round(62500.0 / frequency))
+        notes.append((max(1, min(4095, period)), ticks))
+    return notes
 
 
 def fixed(value):
@@ -743,6 +796,38 @@ class CodeGen:
 
     def do_Hires(self, stmt):
         self.emit("jsr rt_hires")
+
+    def do_Sound(self, stmt):
+        self.gen_num(stmt.channel)
+        self.emit("jsr rt_fp_to_int")
+        self.copy_mem("rt_ia", "rt_snd_ch", 2)
+        self.gen_num(stmt.period)
+        self.emit("jsr rt_fp_to_int")
+        self.copy_mem("rt_ia", "rt_snd_per", 2)
+        self.gen_num(stmt.duration)
+        self.emit("jsr rt_fp_to_int")
+        self.copy_mem("rt_ia", "rt_snd_dur", 2)
+        self.emit("jsr rt_sound")
+
+    def do_Play(self, stmt):
+        if not isinstance(stmt.music, StringLit):
+            raise BasicError("PLAY needs a string literal in this compiler",
+                             stmt.line)
+        for period, ticks in parse_music(stmt.music.value, stmt.line):
+            self.emit("lda #%d" % (3 if period is None else 0))
+            self.emit("sta rt_snd_ch")
+            self.emit("lda #0")
+            self.emit("sta rt_snd_ch+1")
+            if period is not None:
+                self.emit("lda #%d" % (period & 0xFF))
+                self.emit("sta rt_snd_per")
+                self.emit("lda #%d" % (period >> 8))
+                self.emit("sta rt_snd_per+1")
+            self.emit("lda #%d" % ticks)
+            self.emit("sta rt_snd_dur")
+            self.emit("lda #0")
+            self.emit("sta rt_snd_dur+1")
+            self.emit("jsr rt_sound")
 
     def do_Plot(self, stmt):
         self.gen_plot_args(stmt.x, stmt.y)

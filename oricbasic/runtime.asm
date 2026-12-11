@@ -2177,6 +2177,123 @@ rt_mul16_skip:
         rts
 
 ; ---------------------------------------------------------------------------
+; Sound
+;
+; The AY-3-8912 is written through VIA port A: a value goes to ORA2 and a
+; $FF then $DD pulse on PCR latches it as a register number, while a $FD then
+; $DD pulse writes data.  Register 7 bit 6 keeps the keyboard port (register
+; 14) an output and bit 7 keeps the printer port an input.
+;
+; SOUND blocks for its duration: the compiled program runs with interrupts
+; off, so there is no timer to stop the note, and the routine silences the
+; channel itself before returning.
+; ---------------------------------------------------------------------------
+
+; rt_psg_select: A = register number.
+rt_psg_select:
+        sta $030F
+        lda #$FF
+        sta $030C
+        lda #$DD
+        sta $030C
+        rts
+
+; rt_psg_write: A = data for the selected register.
+rt_psg_write:
+        sta $030F
+        lda #$FD
+        sta $030C
+        lda #$DD
+        sta $030C
+        rts
+
+; rt_sound: rt_snd_ch = channel (3 = silence), rt_snd_per = period,
+; rt_snd_dur = duration in 1/50 s ticks.
+rt_sound:
+        lda #$FF
+        sta $0303
+        lda rt_snd_ch
+        cmp #3
+        bcs rt_snd_silent
+        asl a
+        sta rt_snd_base
+        jsr rt_psg_select
+        lda rt_snd_per
+        jsr rt_psg_write
+        lda rt_snd_base
+        clc
+        adc #1
+        jsr rt_psg_select
+        lda rt_snd_per+1
+        and #$0F
+        jsr rt_psg_write
+        lda #7
+        jsr rt_psg_select
+        lda #$7C
+        jsr rt_psg_write
+        ldx #8
+rt_snd_mute:
+        txa
+        jsr rt_psg_select
+        lda #0
+        jsr rt_psg_write
+        inx
+        cpx #11
+        bne rt_snd_mute
+        lda rt_snd_base
+        lsr a
+        clc
+        adc #8
+        jsr rt_psg_select
+        lda #12
+        jsr rt_psg_write
+        jsr rt_snd_wait
+        lda rt_snd_base
+        lsr a
+        clc
+        adc #8
+        jsr rt_psg_select
+        lda #0
+        jsr rt_psg_write
+        rts
+rt_snd_silent:
+        ldx #8
+rt_snd_quiet:
+        txa
+        jsr rt_psg_select
+        lda #0
+        jsr rt_psg_write
+        inx
+        cpx #11
+        bne rt_snd_quiet
+        jsr rt_snd_wait
+        rts
+
+; rt_snd_wait: burn rt_snd_dur ticks of roughly 1/50 s.
+rt_snd_wait:
+        lda rt_snd_dur
+        ora rt_snd_dur+1
+        beq rt_snd_wait_done
+rt_snd_wait_outer:
+        ldy #0
+        ldx #12
+rt_snd_wait_inner:
+        dey
+        bne rt_snd_wait_inner
+        dex
+        bne rt_snd_wait_inner
+        lda rt_snd_dur
+        bne rt_snd_wait_low
+        dec rt_snd_dur+1
+rt_snd_wait_low:
+        dec rt_snd_dur
+        lda rt_snd_dur
+        ora rt_snd_dur+1
+        bne rt_snd_wait_outer
+rt_snd_wait_done:
+        rts
+
+; ---------------------------------------------------------------------------
 ; Keyboard
 ;
 ; The Oric keyboard is an 8x8 matrix.  VIA port B bits 0-2 select the row,
@@ -2231,12 +2348,10 @@ rt_ks_row:
         sta rt_via_pb
         ldy #0
 rt_ks_col:
+        lda #$0E
+        jsr rt_psg_select
         lda rt_key_masks,y
-        sta rt_via_ora2
-        lda #$FD
-        sta rt_via_pcr
-        lda #$DD
-        sta rt_via_pcr
+        jsr rt_psg_write
         nop
         nop
         nop
@@ -3189,6 +3304,10 @@ rt_pow10:
 
 ; Keyboard, INPUT and graphics workspace.
 rt_mode     .res 1
+rt_snd_ch   .res 2
+rt_snd_per  .res 2
+rt_snd_dur  .res 2
+rt_snd_base .res 1
 rt_krow     .res 1
 rt_krow8    .res 1
 rt_kindex   .res 1

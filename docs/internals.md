@@ -136,6 +136,25 @@ followed by a short debounce delay, so holding a key types one character.
 through `rt_putc` and handling `DELETE`; `rt_input_check` validates a number
 before `rt_str_to_num` converts it.
 
+## Sound
+
+The AY-3-8912 sits behind the VIA's port A: a value is put on `$030F` and the
+peripheral control register (`$030C`) is pulsed to latch it. `$FF` then `$DD`
+latch the value as a register number, `$FD` then `$DD` write it as data;
+`rt_psg_select` and `rt_psg_write` wrap those two sequences. Register 7 is set
+to `$7C`: tone on all three channels, noise off, the keyboard port (register
+14) an output and the printer port an input, which is what the keyboard scan
+needs as well.
+
+`rt_sound` writes the 12 bit period to the channel's two registers, mutes all
+three volumes, sets the played channel to 12 and leaves the note on while
+`rt_snd_wait` burns the duration. Because interrupts stay off there is no
+timer to end the note, so the routine sets the volume back to zero before
+returning; `SOUND` and `PLAY` are blocking. The wait is a two-level loop of
+about 3000 iterations per tick, roughly a fiftieth of a second at 1 MHz, and
+the compiler emits one `rt_sound` call per note for `PLAY` after converting
+the note names to periods in Python.
+
 ## Graphics
 
 HIRES pixels live at `$A000 + y*40 + x/6`. Within a byte the six pixels are
@@ -217,13 +236,15 @@ Stratos/Telestrat running Oric software.
 `tests/emu6502.py` is a small NMOS 6502 interpreter with a model of the Oric
 text screen at `$BB80` (screen memory is pre-filled with spaces like a freshly
 booted machine). It is deliberately independent of the compiler's opcode
-tables. It is not cycle accurate and does not model the VIA, PSG, disk or
-cassette hardware, because compiled programs do not use them.
+tables. It is not cycle accurate and does not model the disk or cassette
+hardware, because compiled programs do not use them.
 
 The emulator also models the small part of the hardware the runtime touches:
-writes to `$0300` latch the keyboard row, writes to `$030F` latch the PSG
-column mask, and reads of `$0300` return the sense bit for the scheduled key
-events. `Machine.type_text()` schedules press/release windows in CPU cycles,
+writes to `$0300` latch the keyboard row, reads of `$0300` return the sense
+bit for the scheduled key events, and `$030F`/`$030C` drive a 16 register
+PSG model (register numbers and data are distinguished by the previous value
+of the control register), so column selection and sound register writes can
+both be checked. `Machine.type_text()` schedules press/release windows in CPU cycles,
 which is how `INPUT`, `GET` and `KEY$` are tested without a GUI.
 
 `tests/test_oricutron.py` is optional: when `ORICUTRON` is set (or `oricutron`
@@ -267,5 +288,4 @@ needed.
 * `GOTO` into a loop body bypasses the `FOR` record, and leaving a subroutine
   with `GOTO` leaks its return address. Both are classic compiled-BASIC
   limitations and are documented rather than hidden.
-* `INPUT`, graphics, sound and cassette/disk commands are rejected at compile
-  time.
+* Colour and cassette/disk commands are rejected at compile time.

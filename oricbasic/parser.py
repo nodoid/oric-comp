@@ -204,6 +204,20 @@ class Hires(Node):
     pass
 
 
+class Sound(Node):
+    def __init__(self, channel, period, duration, line=None):
+        super().__init__(line)
+        self.channel = channel
+        self.period = period
+        self.duration = duration
+
+
+class Play(Node):
+    def __init__(self, music, line=None):
+        super().__init__(line)
+        self.music = music
+
+
 class Plot(Node):
     def __init__(self, x, y, line=None):
         super().__init__(line)
@@ -348,7 +362,7 @@ class Parser:
             handler = getattr(self, "stmt_" + word.replace("$", "_str"), None)
             if handler is not None:
                 return handler()
-            if word in ("SOUND", "PLAY", "INK", "PAPER", "LOAD", "SAVE",
+            if word in ("INK", "PAPER", "LOAD", "SAVE",
                         "CLOAD", "CSAVE", "NEW", "RUN", "LIST", "CONT", "TRON",
                         "TROFF", "SHOOT", "ZAP", "FILL", "WAIT", "CALL"):
                 raise BasicError("%s is not supported by this compiler" % word,
@@ -602,6 +616,20 @@ class Parser:
     def stmt_HIRES(self):
         self.pos += 1
         return Hires(self.number)
+
+    def stmt_SOUND(self):
+        self.pos += 1
+        args = [self.parse_expr()]
+        while self.accept_punct(","):
+            args.append(self.parse_expr())
+        if len(args) != 3:
+            raise BasicError("SOUND needs channel, period and duration",
+                             self.number)
+        return Sound(args[0], args[1], args[2], self.number)
+
+    def stmt_PLAY(self):
+        self.pos += 1
+        return Play(self.parse_expr(), self.number)
 
     def stmt_PLOT(self):
         self.pos += 1

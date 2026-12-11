@@ -505,7 +505,16 @@ class Machine:
         self.keys = set()
         self.key_events = []      # (start cycle, end cycle, {(row, col)})
         self.pb = 0xFF
-        self.psg_data = 0xFF
+        # Sound chip: 16 registers, port A (register 14) selecting a keyboard
+        # column.  A register number is latched when PCR pulses $FF then $DD,
+        # data when it pulses $FD then $DD.
+        self.psg = bytearray(16)
+        self.psg[7] = 0xFF
+        self.psg[14] = 0xFF
+        self.psg_reg = 0
+        self.psg_latch = 0
+        self.psg_writes = []
+        self.pcr = 0
         self.cpu.read_hook = self._read_io
         self.cpu.write_hook = self._write_io
 
@@ -544,7 +553,7 @@ class Machine:
     def _read_io(self, address):
         if address == VIA_PB:
             row = self.pb & 0x07
-            column_mask = self.psg_data
+            column_mask = self.psg[14]
             pressed = any(row == key_row and not (column_mask >> key_col) & 1
                           for key_row, key_col in self._active_keys())
             return (self.pb & 0xF8) | (0x08 if pressed else 0)
@@ -555,7 +564,15 @@ class Machine:
             # PB3 is an input on the Oric, so its latch bit is not set by a write.
             self.pb = value & 0xF7
         elif address == VIA_ORA2:
-            self.psg_data = value
+            self.psg_latch = value
+        elif address == VIA_PCR:
+            if value == 0xDD and self.pcr != 0xDD:
+                if self.pcr == 0xFF:
+                    self.psg_reg = self.psg_latch & 0x0F
+                else:
+                    self.psg[self.psg_reg] = self.psg_latch
+                    self.psg_writes.append((self.psg_reg, self.psg_latch))
+            self.pcr = value
 
     def type_text(self, text, press=25000, gap=40000, shift=False,
                   start_delay=150000):

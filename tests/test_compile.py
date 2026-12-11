@@ -158,8 +158,46 @@ class CompileTest(unittest.TestCase):
 
     def test_unsupported_commands_are_reported(self):
         with self.assertRaises(BasicError) as caught:
-            compile_text("10 SOUND 1,2,3\n")
+            compile_text("10 INK 1\n")
         self.assertIn("not supported", str(caught.exception))
+
+    def test_sound_programs_the_psg(self):
+        machine, _ = run_basic("""
+10 CLS
+20 SOUND 1,200,1
+30 PRINT "DONE"
+40 END
+""")
+        writes = machine.psg_writes
+        self.assertIn((2, 200), writes)          # channel B period low
+        self.assertIn((3, 0), writes)            # channel B period high
+        self.assertIn((7, 0x7C), writes)         # tones on, ports as Oric needs
+        self.assertIn((9, 12), writes)           # channel B volume
+        self.assertEqual(writes[-1], (9, 0))     # note off before returning
+        self.assertEqual(machine.screen_text().strip(), "DONE")
+
+    def test_play_emits_the_note_periods(self):
+        machine, _ = run_basic("""
+10 CLS
+20 PLAY "O4C4D4R4"
+30 END
+""")
+        writes = machine.psg_writes
+        self.assertEqual(writes[0], (0, 239))    # C4 tone period low
+        self.assertEqual(writes[1], (1, 0))
+        self.assertIn((0, 213), writes)          # D4
+        self.assertIn((0, 239), writes)
+        # exactly two notes sound, and the rest leaves all channels silent
+        self.assertEqual(sum(1 for _, value in writes if value == 12), 2)
+        self.assertEqual(writes[-3:], [(8, 0), (9, 0), (10, 0)])
+
+    def test_play_rejects_bad_music(self):
+        with self.assertRaises(BasicError) as caught:
+            compile_text('10 PLAY "O4Z4"\n')
+        self.assertIn("PLAY", str(caught.exception))
+        with self.assertRaises(BasicError) as caught:
+            compile_text("10 M$=\"C4\":PLAY M$\n")
+        self.assertIn("string literal", str(caught.exception))
 
     def test_input_numbers_strings_and_get(self):
         machine, _ = run_basic("""

@@ -52,6 +52,21 @@ it. The screen clears or fills as the program directs.
 The same image can be written to a real cassette, or dragged into most Oric
 emulators; the format is the ordinary Oric-1/Atmos tape block format.
 
+## Demo
+
+[`examples/demo.bas`](examples/demo.bas) uses the whole language: it asks for
+a name and a decoration with `INPUT` and `GET`, then runs a prime sieve, a
+bubble sort over `DATA`, string functions, `DEF FN`, `SOUND`/`PLAY` and a
+HIRES scene whose extra decoration is the one chosen at the prompt.
+
+![Text screen of the demo](docs/demo-text.png)
+
+![HIRES screen of the demo](docs/demo-hires.png)
+
+The screenshots are the emulated Oric screen after the tape has run (name
+`BOB`, decoration 1), rendered by the test harness rather than grabbed from
+Oricutron.
+
 For a Stratos/Telestrat in Oric mode, use the same tape — the compiler makes no
 ROM calls and does not depend on the machine's disk or banked systems.
 
@@ -62,6 +77,7 @@ ROM calls and does not depend on the machine's disk or banked systems.
 | Statements | `PRINT` (`;` `,` `TAB` `SPC`), `LET`, `IF/THEN/ELSE`, `GOTO`, `GOSUB`, `RETURN`, `ON ... GOTO`, `ON ... GOSUB`, `FOR/NEXT/STEP`, `DIM`, `DATA`, `READ`, `RESTORE [line]`, `DEF FN`, `POKE`, `CLS`/`TEXT`, `REM`, `END`/`STOP` |
 | Input | `INPUT` (with an optional prompt), `GET`, `KEY$` (non blocking key read) |
 | Graphics | `HIRES`, `PLOT`, `DRAW`, `CIRCLE` on the 240×200 Oric HIRES screen |
+| Sound | `SOUND channel,period,duration` and `PLAY "music"` on the AY-3-8912 |
 | Numbers | signed 16.16 fixed point, 32 bit arithmetic: `+ - * / ^ MOD`, comparisons, bitwise `AND`/`OR`/`NOT` |
 | Strings | literals, `+` concatenation, comparisons, `LEN`, `ASC`, `VAL`, `CHR$`, `STR$`, `LEFT$`, `MID$`, `RIGHT$` |
 | Numeric functions | `ABS`, `SGN`, `INT`, `SQR`, `RND`, `PEEK` |
@@ -74,7 +90,7 @@ runtime work is in [docs/internals.md](docs/internals.md).
 
 ### Not supported
 
-`SOUND`, `PLAY`, `FILL`, `INK`, `PAPER`, `CALL`, `LOAD`/`SAVE`,
+`FILL`, `INK`, `PAPER`, `CALL`, `LOAD`/`SAVE`,
 `CLOAD`/`CSAVE`, `LIST`/`RUN`/`NEW`, `TRON`/`TROFF`, `WAIT`, `SHOOT`/`ZAP`,
 and the trigonometric functions (`SIN`, `COS`, `TAN`, `ATN`, `EXP`, `LOG`) are
 rejected at compile time with a clear error naming the command. Nothing is

@@ -15,10 +15,12 @@ from oricbasic import tap                          # noqa: E402
 from oricbasic.compiler import ORG, compile_text   # noqa: E402
 
 
-def trace_halt(blob, halt_address):
+def trace_halt(blob, halt_address, typed=None):
     entry = tap.read_tap(blob)[0]
     machine = emu6502.Machine()
     machine.load(entry["data"], entry["start"])
+    if typed:
+        machine.type_text(typed)
     cpu = machine.cpu
     cpu.pc = entry["start"]
     for _ in range(6_000_000):
@@ -39,7 +41,9 @@ class ExampleTest(unittest.TestCase):
                 entry = tap.read_tap(image)[0]
                 self.assertEqual(entry["start"], ORG)
                 self.assertTrue(entry["autorun"])
-                machine = trace_halt(image, result.symbols["rt_halt"])
+                # The demo asks for a name and a decoration before it runs.
+                typed = "BOB\r1" if os.path.basename(path) == "demo.bas" else None
+                machine = trace_halt(image, result.symbols["rt_halt"], typed)
                 self.assertTrue(machine.screen_text().strip(),
                                 "example produced no output")
 

@@ -208,6 +208,36 @@ ignored; a radius above 199 is treated as 199. Graphics are monochrome: pixels
 are set in the current ink colour, with no `INK`, `PAPER` or `PATTERN`
 control, and there is no way to erase a pixel other than clearing the screen.
 
+### SOUND / PLAY
+
+```
+SOUND channel,period,duration
+PLAY "music"
+```
+
+`SOUND` programs one channel of the AY-3-8912: `channel` is 0, 1 or 2,
+`period` is the 12 bit tone period (frequency is `62500 / period` Hz, so
+middle A is about 142), and `duration` is in fiftieths of a second. A channel
+number of 3 or more is treated as a rest: nothing sounds, but the delay still
+runs.
+
+`PLAY` takes a literal music string and calls `SOUND` for each note:
+
+* notes `A` to `G` (either case) with an optional `#`/`+` (sharp) or `-`
+  (flat);
+* a length digit `1` to `8` after a note, `1` longest and `8` shortest,
+  default `4`;
+* `R` for a rest, with the same optional length;
+* `O1` to `O6` to choose the octave, default 4, where `O4C` is middle C.
+
+Spaces are ignored. Anything else is a compile error.
+
+Both statements block for the length of the note. Compiled programs run with
+interrupts disabled, so there is no timer to end a note; instead the runtime
+waits out the duration, then sets the channel volume to zero. `PLAY` must be
+given a string literal (not a variable), and the interpreter's tempo `T`,
+volume `V`, tie `&` and envelope `@` commands are not implemented.
+
 ### END / STOP
 
 Stop the program. The runtime spins in a tight loop with interrupts disabled;
@@ -280,7 +310,9 @@ stop:
 * four fraction digits in `PRINT`;
 * full variable names, not two significant characters;
 * `INPUT` reads one variable per line rather than accepting a comma separated list;
-* sound, colour and cassette/disk commands are compile errors;
+* colour and cassette/disk commands are compile errors;
+* `SOUND` and `PLAY` block until the note finishes and `PLAY` only accepts a
+  literal string; tempo, volume and envelope commands are not implemented;
 * graphics are monochrome and `PLOT` always sets pixels;
 * `AND`/`OR` convert to 16-bit integers (the interpreter uses 16-bit
   integers too, but floats are rounded differently);
