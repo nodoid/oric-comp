@@ -309,17 +309,34 @@ the source lines:
 1. **read** the source into `S$()` — from `DATA` for the built-in demo, or from
    `INPUT` when `DEMO=0`;
 2. **parse and emit** line by line: each statement is recognised by its first
-   character and then by one `MID$` comparison, and translated into 6502 code
+   two characters (`GOSUB`/`RETURN` need three, because they share theirs with
+   `GOTO`/`REM`), and translated into 6502 code
    emitted through short string templates (`E$="..." / GOSUB 5000`).  This
    keeps the emitter tiny: a byte of output costs about 13 bytes of compiler
-   code instead of the 34 it cost when each byte was poked separately;
+   code instead of the 34 it cost when each byte was poked separately.  The
+   two slices come from `MID$` with a length, not `LEFT$(MID$(...))`, so the
+   dispatch no longer copies the rest of the line at every statement -- the
+   never-freed string heap is what caps how much source fits.  A `:` in front
+   of a statement is skipped by the dispatcher, so `PRINT 1:PRINT 2` compiles
+   as two statements, and `PRINT` items carry on after a `;`, so numbers and
+   strings can share a row;
 3. **expressions** use a shunting-yard loop over an operator stack (`OP()`),
    with `ACC` in `$10/$11` and a temporary in `$12/$13`.  Pending operators
    are reduced before the new left operand is pushed, and the precedence table
    (`7400`) ranks comparisons below `+ -` and those below `* / MOD`, so
    `2+3*4` is 14; `GOTO`/`GOSUB`/`IF` targets go through a patch list
-   (`PP()`/`PT()`) resolved after the last line;
+   (`PP()`/`PT()`) resolved after the last line.  A comparison pops its left
+   operand into the temp slot and branches before the accumulator is cleared
+   (clearing it used to wipe the flags), and `=`/`<>` OR both halves of the
+   result, because the zero flag only saw the high byte.  A variable read
+   emits `LDA` of `$B700+2*VI` and of the byte after it, so its scratch word
+   must be stepped on to `VA+1` between the two;
 4. **run** the result with `CALL 47104`.
+
+`FOR` keeps the limit and the address of the body in a four-byte entry at
+`$B780`; `NEXT` increments the variable, subtracts it from the limit and
+leaves the loop with `BCC`, jumping back to the body with an absolute `JMP`
+patched from that entry.
 
 The generated code calls the helper library in `asm/mini.asm` (`make mini`),
 which provides CLS, character output, decimal printing, multiply, divide and
@@ -335,7 +352,10 @@ assembled for base `$BA00` (that is what `make mini` does) because its internal
 
 At 43 KB there is no room left for the runtime's string heap (it grows upwards
 from the end of the program and is never freed), so `oc1` compiles only a few
-statements.  Two changes are needed before it can compile itself:
+statements: the built-in demo of roughly 90 characters of source already fills
+it.  The generated code has its own wall — it starts at `$B800` and must stop
+before the helper library at `$BA00`, which leaves 512 bytes, enough for the
+demo and little else.  Two changes are needed before it can compile itself:
 
 * parse character codes from a numeric array instead of `MID$` substrings, so
   the compiler allocates no strings;

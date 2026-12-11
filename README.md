@@ -213,7 +213,8 @@ ROM calls and does not depend on the machine's disk or banked systems.
 itself a BASIC program, compiled by `oc` into a machine-code tape, and it
 compiles another (small) BASIC program into machine code in RAM and runs it
 with `CALL`. It handles `LET` and arithmetic expressions, `PRINT` of strings
-and numbers, `IF/THEN`, `GOTO`, `GOSUB`/`RETURN`, `FOR`/`NEXT`, `POKE`,
+and numbers (with `;` between items), `:` statement separators, `IF/THEN`,
+`GOTO`, `GOSUB`/`RETURN`, `FOR`/`NEXT`, `POKE`,
 `PEEK`, `CALL`, `CLS`, `END` and `REM`, with a shunting-yard expression
 compiler and a patch list for forward references. The code it produces calls
 the small helper library in [`asm/mini.asm`](asm/mini.asm) (assembled and
@@ -235,22 +236,43 @@ overrunning the code it is generating.
 
 ### Status: it runs
 
-`oc1` compiles its built-in demo (three lines of BASIC held in `DATA`), emits
-them at `$B800` and `CALL`s them, and the generated program prints `14`, `5`
-and `4` on separate lines: `2+3*4`, `10-3-2` and `7/2+7 MOD 2`. Getting there
-needed the temp stack at `$B700` to use absolute addressing (`AD`/`8D`, not
-the zero-page `A5`/`85`), `CALL` to jump to the trampoline at `$BB70` (`$B970`
-was a typo), the helper library assembled for the address it is poked at
-(`$BA00`, not `$9A00`), its number printer to preserve `X` across the divider
-while `mini_putc` must not use the string pointer as scratch, and the
-expression parser to keep the incoming operator across a reduction (it was
-overwritten by the operator being popped), reduce before pushing the new left
-operand, and rank comparisons below `+ -` and those below `* / MOD` in its
-precedence table.
+`oc1` compiles its built-in demo (five lines of BASIC held in `DATA`), emits
+them at `$B800` and `CALL`s them, and the generated program prints `14`, `5`,
+`1`, `11`, `0` and `6` on separate rows: `2+3*4`, `10-3-2`, `7/2 MOD 2`,
+`2<3;7=7` (two values on one row) and `4>9:PRINT 6` (two statements after a
+colon). Getting there needed the temp stack at `$B700` to use
+absolute addressing (`AD`/`8D`, not the zero-page `A5`/`85`), `CALL` to jump to
+the trampoline at `$BB70` (`$B970` was a typo), the helper library assembled
+for the address it is poked at (`$BA00`, not `$9A00`), its number printer to
+preserve `X` across the divider while `mini_putc` must not use the string
+pointer as scratch, and the expression parser to keep the incoming operator
+across a reduction (it was overwritten by the operator being popped), reduce
+before pushing the new left operand, and rank comparisons below `+ -` and
+those below `* / MOD` in its precedence table. Comparisons were only ever
+half-written: they now pop the left operand into the temp slot, branch before
+clearing the accumulator (which used to wipe the flags), OR both halves of the
+result for `=`/`<>` (the zero flag only saw the high byte), and jump past the
+`LDA #1` block when the test is false. Statements after a `:` were never
+reached at all: the handler for it sat below a `RETURN` in the file, so `oc1`
+fell into the next statement instead; and a numeric `PRINT` item ended the
+statement, so `;` only worked between strings. Both now go through the item
+loop, guarded against an item that consumes no input. Reading a variable also
+loaded its low byte twice (`W` was never moved on to `VA+1`), so `A=7:PRINT A`
+printed `1799`; and `FOR`/`NEXT` never looped at all, because `FOR` emitted a
+stray `ORA ($85,X)` (a mangled `ADC $10`) and `NEXT` compared the wrong way
+round with `SBC abs,X`, so any loop landed in the weeds. `NEXT` now compares
+limit-minus-variable and leaves the loop with `BCC`. The keyword dispatch
+reads two slices rather than five and takes them with `MID$` lengths instead
+of `LEFT$(MID$(...))`, so it no longer copies the rest of the line at every
+statement; that heap relief lets a seventh source line through, though the
+demo itself cannot grow because its code already ends at `$B9F0`.
 
-Known limits: the compiler image is 44,283 bytes, five short of the `$B200`
-limit `oc` enforces, so there is room for only a few lines of input and almost
-none for new features without shrinking something else. `PRINT` always ends
+Known limits: the compiler image is 43,604 bytes, 684 short of the `$B200`
+limit `oc` enforces, so there is room for only a few lines of input and little
+for new features without shrinking something else. Two caps bite long before
+that one at run time: the compiler's never-freed string heap takes about a
+hundred characters of source, and the generated code must stop short of the
+helper library at `$BA00`, which leaves 512 bytes for it. `PRINT` always ends
 with a newline -- a trailing `;` does not suppress it. Self-compilation is
 still out of reach. That needs two changes:
 
@@ -261,8 +283,8 @@ still out of reach. That needs two changes:
   copies to fit in 48 KB.
 
 `tests/run-tests.sh` builds `oc1` with `--heap 0xB7`, runs it on Oricutron and
-checks that its compiled demo prints `14`, `5` and `4` (seen as `1454` once the
-three rows are joined).
+checks that its compiled demo prints `14`, `5`, `1`, `11`, `0` and `6` (seen
+as `14511106` once the rows are joined).
 
 ## What is compiled
 
@@ -388,8 +410,9 @@ text, which covers `INK`, `POINT`, `FILL`, the maths functions, `CALL`, `WAIT`,
 * `tests/heap.bas` must print `HEAPOK` at the default ceiling, and
   `tests/heaptiny.bas`, compiled with `--heap 0x10`, must stop with the `?OS
   ERROR` heap check instead;
-* `oric/oc1.bas` must compile its built-in demo and print `1454` on the screen,
-  i.e. the three results `14`, `5` and `4` on separate rows;
+* `oric/oc1.bas` must compile its built-in demo and print `14511106` on the
+  screen, i.e. the six results `14`, `5`, `1`, `11`, `0` and `6` on separate
+  rows;
 * `examples/pacman.bas` must have a blue maze row above the middle of the
   screen and a green one below it, checked by reading the bitmap attributes.
 

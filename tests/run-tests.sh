@@ -113,9 +113,10 @@ else
     run_screen tests/heap.bas 300 "HEAPOK"
     run_screen tests/heaptiny.bas 300 "?OSERROR"
 
-    # oc1 runs: it compiles its built-in demo (2+3*4, 10-3-2, 7/2+7 MOD 2) and
-    # the generated program prints 14, 5 and 4, one per line.
-    run_screen oric/oc1.bas 300 "1454"
+    # oc1 runs: it compiles its built-in demo (2+3*4, 10-3-2, 7/2 MOD 2,
+    # 2<3;7=7, 4>9:PRINT 6) and the generated program prints 14, 5, 1, 11, 0
+    # and 6, one per line -- the 11 and the 6 also cover `;` and `:`.
+    run_screen oric/oc1.bas 300 "14511106"
 
     # Pac-Man: the maze is blue above the middle and green below it, so check
     # the attribute byte of two rows of the bitmap.
