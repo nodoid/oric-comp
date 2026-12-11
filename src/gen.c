@@ -51,10 +51,13 @@ typedef struct {
 } Jump;
 
 /* One entry of rt_pair_table: the source and destination of a repeated
-   payload copy.  The width is chosen by rt_copy2/rt_copy4 at the call. */
+   payload copy, or the four bytes of a repeated constant.  The width of a
+   copy is chosen by rt_copy2/rt_copy4 at the call. */
 typedef struct {
     char *src;
     char *dst;
+    unsigned char bytes[4];
+    int is_const;
 } CopyPair;
 
 typedef struct {
@@ -163,10 +166,12 @@ static char *new_label(Gen *gen, const char *prefix)
 static int pair_index(Gen *gen, const char *source, const char *dest)
 {
     int i;
-    for (i = 0; i < gen->npairs; i++)
-        if (strcmp(gen->pairs[i].src, source) == 0 &&
-            strcmp(gen->pairs[i].dst, dest) == 0)
+    for (i = 0; i < gen->npairs; i++) {
+        CopyPair *pair = &gen->pairs[i];
+        if (!pair->is_const && strcmp(pair->src, source) == 0 &&
+            strcmp(pair->dst, dest) == 0)
             return i;
+    }
     if (gen->npairs >= 250)
         return -1;
     if (gen->npairs == gen->cappairs) {
@@ -176,6 +181,37 @@ static int pair_index(Gen *gen, const char *source, const char *dest)
     }
     gen->pairs[gen->npairs].src = xstrdup(source);
     gen->pairs[gen->npairs].dst = xstrdup(dest);
+    gen->pairs[gen->npairs].is_const = 0;
+    return gen->npairs++;
+}
+
+/* const_index: the rt_pair_table slot holding this four byte constant,
+   adding it if new.  -1 means the table is full and the caller loads the
+   constant inline. */
+static int const_index(Gen *gen, unsigned int word)
+{
+    int i;
+    unsigned char bytes[4];
+    bytes[0] = (unsigned char)(word & 0xFF);
+    bytes[1] = (unsigned char)((word >> 8) & 0xFF);
+    bytes[2] = (unsigned char)((word >> 16) & 0xFF);
+    bytes[3] = (unsigned char)((word >> 24) & 0xFF);
+    for (i = 0; i < gen->npairs; i++) {
+        CopyPair *pair = &gen->pairs[i];
+        if (pair->is_const && memcmp(pair->bytes, bytes, 4) == 0)
+            return i;
+    }
+    if (gen->npairs >= 250)
+        return -1;
+    if (gen->npairs == gen->cappairs) {
+        gen->cappairs = gen->cappairs ? gen->cappairs * 2 : 16;
+        gen->pairs = xrealloc(gen->pairs,
+                              sizeof(CopyPair) * (size_t)gen->cappairs);
+    }
+    gen->pairs[gen->npairs].src = NULL;
+    gen->pairs[gen->npairs].dst = NULL;
+    memcpy(gen->pairs[gen->npairs].bytes, bytes, 4);
+    gen->pairs[gen->npairs].is_const = 1;
     return gen->npairs++;
 }
 
@@ -211,7 +247,25 @@ static void copy_mem(Gen *gen, const char *source, const char *dest, int count)
 static void load_fp(Gen *gen, double value)
 {
     unsigned int word = fixed(value);
-    int i;
+    int i, index;
+    /* The two constants worth a call of their own: no immediate operands and
+       shorter than the inline pair-per-byte loads. */
+    if (word == 0) {
+        emit(gen, "jsr rt_fp_zero");
+        return;
+    }
+    if (word == fixed(1.0)) {
+        emit(gen, "jsr rt_fp_one");
+        return;
+    }
+    /* Everything else comes out of rt_pair_table, which already holds the
+       three byte and non-trivial constants of the program. */
+    index = const_index(gen, word);
+    if (index >= 0) {
+        emit(gen, "lda #%d", index);
+        emit(gen, "jsr rt_const_ra");
+        return;
+    }
     /* Whole numbers have a zero fraction, so the low two bytes can be
        cleared once instead of loaded twice. */
     if ((word & 0xFFFFu) == 0) {
@@ -1755,8 +1809,13 @@ static void emit_generated_data(Gen *gen)
         raw(gen, "        .word 0,0");
     for (i = 0; i < gen->npairs; i++) {
         char buffer[512];
-        snprintf(buffer, sizeof(buffer), "        .word %s,%s",
-                 gen->pairs[i].src, gen->pairs[i].dst);
+        if (gen->pairs[i].is_const)
+            snprintf(buffer, sizeof(buffer), "        .byte $%02X,$%02X,$%02X,$%02X",
+                     gen->pairs[i].bytes[0], gen->pairs[i].bytes[1],
+                     gen->pairs[i].bytes[2], gen->pairs[i].bytes[3]);
+        else
+            snprintf(buffer, sizeof(buffer), "        .word %s,%s",
+                     gen->pairs[i].src, gen->pairs[i].dst);
         raw(gen, buffer);
     }
 

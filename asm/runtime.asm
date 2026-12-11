@@ -1395,6 +1395,33 @@ rt_pair_src:
         sta rt_dst+1
         ldy #0
         rts
+; rt_fp_zero / rt_fp_one: the two constants nearly every expression wants.
+rt_fp_zero:
+        lda #0
+        sta rt_ra
+        sta rt_ra+1
+        sta rt_ra+2
+        sta rt_ra+3
+        rts
+
+rt_fp_one:
+        jsr rt_fp_zero
+        lda #$01
+        sta rt_ra+2
+        rts
+
+; rt_const_ra: A holds the index of a four byte entry in rt_pair_table, and
+; that entry's bytes become rt_ra.
+rt_const_ra:
+        jsr rt_pair_src
+        ldy #3
+rt_const_ra_loop:
+        lda (rt_src),y
+        sta rt_ra,y
+        dey
+        bpl rt_const_ra_loop
+        rts
+
 
 rt_alloc:
         ; X = number of characters (without terminator)

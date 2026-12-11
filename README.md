@@ -283,16 +283,21 @@ bytes with a twelve or thirteen byte inline loop, and a compiler that mostly
 shuffles variables spent a third of its image on those loops. Copy sites now
 load an index into `rt_pair_table` -- a deduplicated list of source and
 destination address pairs -- and call `rt_copy2` or `rt_copy4`, five bytes a
-site, which took the image from 42,015 to 32,924 bytes (11,364 short of the
-limit). It costs a little speed: the demo compiles in about 350 frames where
-it used to take 300, which is why the test run gives it 450.
+site. Constants take the same route: whole numbers load through `rt_fp_zero`
+and `rt_fp_one`, everything else is a four-byte table entry fetched by
+`rt_const_ra`, so a literal costs five bytes instead of up to twenty. Together
+that took the image from 42,015 to 29,880 bytes. It costs a little speed: the
+demo compiles in about 350 frames where it used to take 300, which is why the
+test run gives it 450.
 
-Known limits: the compiler image is 32,924 bytes, 11,364 short of the 44,288-byte
-limit `oc` enforces. Two caps still bite at run time: the compiler's
-never-freed string heap takes about 250 characters of source (measured; the
-wall was nearer 115 before the parser started reusing the character in `C$`),
-and the generated code must stop short of the helper library at `$BA00`, which
-leaves 640 bytes for it -- the demo now uses about 585 of them. `PRINT` always ends
+Known limits: the compiler image is 29,880 bytes, 14,408 short of the 44,288-byte
+limit `oc` enforces. Three caps still bite at run time: at most 35 source lines
+(`DIM S$(35)`, and a 36th stops with `?BS`), the generated code must stop short
+of the helper library at `$BA00`, which leaves 640 bytes for it (the demo uses
+about 585, and anything larger stops with `?CODE SPACE` rather than running
+into the library), and the compiler's never-freed string heap, which used to
+take about 250 characters of source and now takes a 1,600-character line
+(measured) -- the heap stopped being the wall once the image shrank. `PRINT` always ends
 with a newline -- a trailing `;` does not suppress it. Self-compilation is
 still out of reach. That needs two changes:
 
@@ -303,8 +308,8 @@ still out of reach. That needs two changes:
   copies to fit in 48 KB.
 
 `tests/run-tests.sh` builds `oc1` with `--heap 0xB7`, runs it on Oricutron and
-checks that its compiled demo prints `14`, `5`, `1`, `11`, `0`, `6`, `1`, `2`
-and `3` (seen as `14511106123` once the rows are joined).
+checks that its compiled demo prints `14`, `5`, `1`, `11`, `0`, `1`, `3` and
+`5` (seen as `1451110135` once the rows are joined).
 
 ## What is compiled
 
