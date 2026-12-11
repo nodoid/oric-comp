@@ -160,7 +160,7 @@ class CodeGen:
         if isinstance(node, ArrayRef):
             if node.name.endswith("$"):
                 raise BasicError("string array used as a number", node.line)
-            self.gen_array_address(node)
+            self.gen_array_address(node, depth)
             for index in range(4):
                 self.emit("ldy #%d" % index)
                 self.emit("lda (rt_ptr),y")
@@ -308,7 +308,7 @@ class CodeGen:
         if isinstance(node, ArrayRef):
             if not node.name.endswith("$"):
                 raise BasicError("numeric array used as a string", node.line)
-            self.gen_array_address(node)
+            self.gen_array_address(node, depth)
             self.emit("ldy #0")
             self.emit("lda (rt_ptr),y")
             self.emit("sta rt_sa")
@@ -405,7 +405,7 @@ class CodeGen:
         self.emit("jmp rt_err_bs")
         self.label(ok)
 
-    def gen_array_address(self, node):
+    def gen_array_address(self, node, depth=0):
         dims = self.array(node.name)
         if len(node.indices) > 2:
             raise BasicError("only one and two dimensional arrays are supported",
@@ -415,15 +415,15 @@ class CodeGen:
                              (node.name, len(dims)), node.line)
         size = self.elem_size(node)
         if len(dims) == 1:
-            self.gen_num(node.indices[0], 0)
+            self.gen_num(node.indices[0], depth)
             self.emit("jsr rt_fp_to_int")
             self.gen_bounds(dims[0] + 1)
         else:
-            self.gen_num(node.indices[0], 0)
+            self.gen_num(node.indices[0], depth)
             self.emit("jsr rt_fp_to_int")
             self.gen_bounds(dims[0] + 1)
             self.copy_mem("rt_ia", "rt_ai", 2)
-            self.gen_num(node.indices[1], 0)
+            self.gen_num(node.indices[1], depth)
             self.emit("jsr rt_fp_to_int")
             self.gen_bounds(dims[1] + 1)
             self.copy_mem("rt_ia", "rt_ai2", 2)

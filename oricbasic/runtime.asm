@@ -149,6 +149,13 @@ rt_scroll_blank:
         iny
         cpy #40
         bne rt_scroll_blank
+        ; The last cell of row 27 doubles as the ULA mode byte, so blanking it
+        ; would drop a HIRES screen back to text mode.
+        lda rt_mode
+        beq rt_scroll_done
+        lda #$1E
+        sta $BFDF
+rt_scroll_done:
         rts
 
 ; rt_cls: clear the text screen and home the cursor.
@@ -178,6 +185,7 @@ rt_cls_tail:
         lda #0
         sta rt_cursor_x
         sta rt_cursor_y
+        sta rt_mode
         lda #$1C
         sta $BFDF
         rts
@@ -910,19 +918,24 @@ rt_sqr_loop:
         rts
 
 ; rt_rnd: ra = pseudo random fraction in [0,1).
+;
+; The 16 bit LFSR is clocked eight times per call: one shift per call would
+; leave the top bits almost unchanged, so successive values (and therefore
+; consecutive PLOT calls) would visibly drift along a line.
 rt_rnd:
+        ldx #8
+rt_rnd_step:
         lda rt_rnd_seed+0
-        and #1
-        beq rt_rnd_shift
-        lda rt_rnd_seed+0
-        eor #$00
-        sta rt_rnd_seed+0
+        lsr rt_rnd_seed+1
+        ror rt_rnd_seed+0
+        lsr a
+        bcc rt_rnd_next
         lda rt_rnd_seed+1
         eor #$B4
         sta rt_rnd_seed+1
-rt_rnd_shift:
-        lsr rt_rnd_seed+1
-        ror rt_rnd_seed+0
+rt_rnd_next:
+        dex
+        bne rt_rnd_step
         lda rt_rnd_seed+0
         sta rt_ra+0
         lda rt_rnd_seed+1
@@ -2542,6 +2555,8 @@ rt_hires:
         jsr rt_hires_clear
         lda #$1E
         sta $BFDF
+        lda #1
+        sta rt_mode
         lda #0
         sta rt_gx
         sta rt_gx+1
@@ -2575,6 +2590,22 @@ rt_hc_tail:
         iny
         cpy #64
         bne rt_hc_tail
+        ; Clear the three text lines shown under the bitmap.
+        lda #$68
+        sta rt_tmp
+        lda #$BF
+        sta rt_tmp+1
+        ldx #120
+        ldy #0
+        lda #32
+rt_hc_text:
+        sta (rt_tmp),y
+        inc rt_tmp
+        bne rt_hc_text_next
+        inc rt_tmp+1
+rt_hc_text_next:
+        dex
+        bne rt_hc_text
         rts
 
 ; rt_plot: plot a pixel at rt_ia, rt_ia2 and make it the graphics cursor.
@@ -3157,6 +3188,7 @@ rt_pow10:
         .word 10000,1000,100,10,1
 
 ; Keyboard, INPUT and graphics workspace.
+rt_mode     .res 1
 rt_krow     .res 1
 rt_krow8    .res 1
 rt_kindex   .res 1

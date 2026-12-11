@@ -154,8 +154,11 @@ term in `rt_cerr`, and plots eight symmetric points per step through
 bounds check in `rt_set_pixel` rather than clipped, and a radius above 199 is
 clamped so a stray value cannot spin for ever.
 
-`HIRES` fills `$A000`–`$BF3F` with `$40` and writes `$1E` to `$BFDF`; `CLS`
-writes `$1C` to `$BFDF`, so both return the machine to a sane mode.
+`HIRES` fills `$A000`–`$BF3F` with `$40`, blanks the three text lines at
+`$BF68`–`$BFDF` with spaces and writes `$1E` to `$BFDF`; `CLS` writes `$1C` to
+`$BFDF`, so both return the machine to a sane mode. Because the bottom right
+cell of the text screen is the mode byte, blanking row 27 while in HIRES mode
+writes `$1E` back afterwards.
 
 ## DATA and RESTORE
 

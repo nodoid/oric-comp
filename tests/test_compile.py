@@ -254,6 +254,59 @@ class CompileTest(unittest.TestCase):
             compile_text("10 NEXT I\n")
         self.assertIn("NEXT without FOR", str(caught.exception))
 
+    def test_rnd_covers_the_whole_range(self):
+        machine, _ = run_basic("""
+10 CLS
+20 HI=0
+30 FOR I=1 TO 200
+40 R=RND(1)
+50 IF R<LO THEN LO=R
+60 IF R>HI THEN HI=R
+70 NEXT I
+80 PRINT LO;HI
+90 END
+""")
+        low, high = machine.screen_text().split()
+        self.assertLess(float(low), 0.05)
+        self.assertGreater(float(high), 0.95)
+
+    def test_subscript_keeps_saved_operand(self):
+        machine, _ = run_basic("""
+10 CLS:DIM A(3)
+20 A(0)=5:A(1)=3:A(2)=9:A(3)=1
+30 FOR I=0 TO 2
+40 FOR J=0 TO 2-I
+50 IF A(J)<=A(J+1) THEN 80
+60 T=A(J):A(J)=A(J+1):A(J+1)=T
+70 SW=SW+1
+80 NEXT J
+90 NEXT I
+100 FOR I=0 TO 3:PRINT A(I);:NEXT I
+110 PRINT:PRINT SW
+120 END
+""")
+        self.assertEqual(normalise(machine.screen_text()), ["1 3 5 9", "4"])
+
+    def test_hires_blanks_its_text_lines_and_keeps_the_mode(self):
+        machine, _ = run_basic("""
+10 CLS
+20 PRINT "TEXT BEFORE HIRES"
+30 HIRES
+40 END
+""")
+        self.assertEqual([row.strip() for row in machine.screen_rows()[25:]],
+                         ["", "", ""])
+        self.assertEqual(machine.mem[0xBFDF], 0x1E)
+        machine, _ = run_basic("""
+10 CLS
+20 HIRES
+30 PRINT "ONE":PRINT "TWO":PRINT "THREE"
+40 END
+""")
+        self.assertEqual([row.strip() for row in machine.screen_rows()[25:]],
+                         ["TWO", "THREE", ""])
+        self.assertEqual(machine.mem[0xBFDF], 0x1E)
+
     def test_string_assignment_and_concat(self):
         machine, _ = run_basic("""
 10 CLS
