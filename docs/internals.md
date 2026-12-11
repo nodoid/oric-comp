@@ -331,31 +331,31 @@ the source lines:
    result, because the zero flag only saw the high byte.  A variable read
    emits `LDA` of `$B700+2*VI` and of the byte after it, so its scratch word
    must be stepped on to `VA+1` between the two;
-4. **run** the result with `CALL 47104`.
+4. **run** the result with `CALL 46976`.
 
 `FOR` keeps the limit and the address of the body in a four-byte entry at
-`$B780`; `NEXT` increments the variable, subtracts it from the limit and
+`$B740`; `NEXT` increments the variable, subtracts it from the limit and
 leaves the loop with `BCC`, jumping back to the body with an absolute `JMP`
 patched from that entry.
 
 The generated code calls the helper library in `asm/mini.asm` (`make mini`),
 which provides CLS, character output, decimal printing, multiply, divide and
-modulo.  Variables live at `$B700`, loop limits at `$B780`, the generated code
-at `$B800` and its strings at `$B900`.
+modulo.  Variables live at `$B700`, loop limits at `$B740`, the operand stack
+at `$B760`, the generated code at `$B780` and its strings at `$B900`.
 
 ### Why it cannot compile itself yet
 
-The on-Oric compiler keeps its generated code at `$B800` and pokes the helper
+The on-Oric compiler keeps its generated code at `$B780` and pokes the helper
 library at `$BA00`, so it is built with `--heap 0xB7`; `asm/mini.asm` must be
 assembled for base `$BA00` (that is what `make mini` does) because its internal
 `JSR`s are absolute.
 
 At 43 KB there is no room left for the runtime's string heap (it grows upwards
 from the end of the program and is never freed), so `oc1` compiles only a few
-statements: the built-in demo of roughly 90 characters of source already fills
-it.  The generated code has its own wall — it starts at `$B800` and must stop
-before the helper library at `$BA00`, which leaves 512 bytes, enough for the
-demo and little else.  Two changes are needed before it can compile itself:
+statements: the built-in demo of roughly 120 characters of source already
+fills it.  The generated code has its own wall — it starts at `$B780` and must
+stop before the helper library at `$BA00`, which leaves 640 bytes, enough for
+the demo and little else.  Two changes are needed before it can compile itself:
 
 * parse character codes from a numeric array instead of `MID$` substrings, so
   the compiler allocates no strings;

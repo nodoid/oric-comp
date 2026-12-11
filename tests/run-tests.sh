@@ -35,7 +35,7 @@ done
 for f in examples/*.bas tests/*.bas oric/*.bas; do
     name=$(basename "$f" .bas)
     heap=""
-    # oc1 puts its generated code at $B800, so its heap must stop below that.
+    # oc1 puts its generated code at $B780, so its heap must stop below that.
     [ "$name" = oc1 ] && heap="--heap 0xB7"
     if "$OC" "$f" -o "$tmp/$name.tap" $heap > "$tmp/$name.log" 2>&1; then
         [ -s "$tmp/$name.tap" ] || fail "$name produced an empty tape"
@@ -114,9 +114,10 @@ else
     run_screen tests/heaptiny.bas 300 "?OSERROR"
 
     # oc1 runs: it compiles its built-in demo (2+3*4, 10-3-2, 7/2 MOD 2,
-    # 2<3;7=7, 4>9:PRINT 6) and the generated program prints 14, 5, 1, 11, 0
-    # and 6, one per line -- the 11 and the 6 also cover `;` and `:`.
-    run_screen oric/oc1.bas 300 "14511106"
+    # 2<3;7=7, 4>9:PRINT 6, FOR I=1 TO 3:PRINT I:NEXT I) and the generated
+    # program prints 14, 5, 1, 11, 0, 6, 1, 2 and 3, one per line -- the 11,
+    # the 6 and the 1 2 3 also cover `;`, `:` and a loop.
+    run_screen oric/oc1.bas 300 "14511106123"
 
     # Pac-Man: the maze is blue above the middle and green below it, so check
     # the attribute byte of two rows of the bitmap.

@@ -45,7 +45,7 @@ The string heap stops at `$A000` for a program that uses `HIRES` (so the
 bitmap is never overwritten) and at `$BB00` otherwise. A program that keeps
 its own data in high memory can lower the ceiling with `--heap HH`, the high
 byte of the first address it must not touch: `oc1` is built with
-`--heap 0xB7` because it writes generated code at `$B800`.
+`--heap 0xB7` because it writes generated code at `$B780`.
 
 ### Running in Oricutron
 
@@ -229,18 +229,20 @@ oricutron -m atmos -t build/oc1.tap
 Set `DEMO=0` to type a program at the prompt instead of compiling the
 built-in demo.
 
-Memory map used by the generated program: code at `$B800`, strings at
-`$B900`, helper library at `$BA00`, variables at `$B700`, and the compiler is
-built with `--heap 0xB7` so its own string heap stops at `$B700` instead of
-overrunning the code it is generating.
+Memory map used by the generated program: code at `$B780`, strings at
+`$B900`, helper library at `$BA00`, variables at `$B700`, loop limits at
+`$B740` and the operand stack at `$B760`.  The compiler is built with
+`--heap 0xB7` so its own string heap stops at `$B700` instead of overrunning
+the code it is generating.
 
 ### Status: it runs
 
-`oc1` compiles its built-in demo (five lines of BASIC held in `DATA`), emits
-them at `$B800` and `CALL`s them, and the generated program prints `14`, `5`,
-`1`, `11`, `0` and `6` on separate rows: `2+3*4`, `10-3-2`, `7/2 MOD 2`,
-`2<3;7=7` (two values on one row) and `4>9:PRINT 6` (two statements after a
-colon). Getting there needed the temp stack at `$B700` to use
+`oc1` compiles its built-in demo (six lines of BASIC held in `DATA`), emits
+them at `$B780` and `CALL`s them, and the generated program prints `14`, `5`,
+`1`, `11`, `0`, `6`, `1`, `2` and `3` on separate rows: `2+3*4`, `10-3-2`,
+`7/2 MOD 2`, `2<3;7=7` (two values on one row), `4>9:PRINT 6` (two statements
+after a colon) and `FOR I=1 TO 3:PRINT I:NEXT I` (a loop on one line). Getting
+there needed the temp stack at `$B700` to use
 absolute addressing (`AD`/`8D`, not the zero-page `A5`/`85`), `CALL` to jump to
 the trampoline at `$BB70` (`$B970` was a typo), the helper library assembled
 for the address it is poked at (`$BA00`, not `$9A00`), its number printer to
@@ -264,15 +266,17 @@ round with `SBC abs,X`, so any loop landed in the weeds. `NEXT` now compares
 limit-minus-variable and leaves the loop with `BCC`. The keyword dispatch
 reads two slices rather than five and takes them with `MID$` lengths instead
 of `LEFT$(MID$(...))`, so it no longer copies the rest of the line at every
-statement; that heap relief lets a seventh source line through, though the
-demo itself cannot grow because its code already ends at `$B9F0`.
+statement. That heap relief, plus tightening the target data map, is what lets
+the demo carry a loop: loop limits moved to `$B740` and the operand stack to
+`$B760`, so the code area starts at `$B780` instead of `$B800` and runs 640
+bytes to the helper library, of which the demo uses 496.
 
-Known limits: the compiler image is 43,604 bytes, 684 short of the `$B200`
+Known limits: the compiler image is 43,638 bytes, 650 short of the `$B200`
 limit `oc` enforces, so there is room for only a few lines of input and little
 for new features without shrinking something else. Two caps bite long before
 that one at run time: the compiler's never-freed string heap takes about a
 hundred characters of source, and the generated code must stop short of the
-helper library at `$BA00`, which leaves 512 bytes for it. `PRINT` always ends
+helper library at `$BA00`, which leaves 640 bytes for it. `PRINT` always ends
 with a newline -- a trailing `;` does not suppress it. Self-compilation is
 still out of reach. That needs two changes:
 
@@ -283,8 +287,8 @@ still out of reach. That needs two changes:
   copies to fit in 48 KB.
 
 `tests/run-tests.sh` builds `oc1` with `--heap 0xB7`, runs it on Oricutron and
-checks that its compiled demo prints `14`, `5`, `1`, `11`, `0` and `6` (seen
-as `14511106` once the rows are joined).
+checks that its compiled demo prints `14`, `5`, `1`, `11`, `0`, `6`, `1`, `2`
+and `3` (seen as `14511106123` once the rows are joined).
 
 ## What is compiled
 
@@ -410,9 +414,9 @@ text, which covers `INK`, `POINT`, `FILL`, the maths functions, `CALL`, `WAIT`,
 * `tests/heap.bas` must print `HEAPOK` at the default ceiling, and
   `tests/heaptiny.bas`, compiled with `--heap 0x10`, must stop with the `?OS
   ERROR` heap check instead;
-* `oric/oc1.bas` must compile its built-in demo and print `14511106` on the
-  screen, i.e. the six results `14`, `5`, `1`, `11`, `0` and `6` on separate
-  rows;
+* `oric/oc1.bas` must compile its built-in demo and print `14511106123` on
+  the screen, i.e. the nine results `14`, `5`, `1`, `11`, `0`, `6`, `1`, `2`
+  and `3` on separate rows -- the last three come from a `FOR` loop;
 * `examples/pacman.bas` must have a blue maze row above the middle of the
   screen and a green one below it, checked by reading the bitmap attributes.
 
