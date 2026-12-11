@@ -50,6 +50,11 @@ Other memory used at run time:
   `rt_src`, `rt_bufp`, `rt_data_ptr`.
 * Text screen: `$BB80` to `$BFDF` (40 × 28 characters). The four attribute
   bytes at `$BFE0`–`$BFE3` are cleared at startup.
+* HIRES bitmap: `$A000` to `$BF3F`, 200 rows of 40 bytes. `$BFDF` is the ULA
+  video mode attribute: `$1E` selects HIRES, `$1C` selects text. The three
+  text lines at the bottom of a HIRES screen read from `$BB80` onwards, which
+  is why text output there uses cursor row 25 and the bitmap rows 176–199 are
+  shared with it.
 * Compiled programs run with interrupts disabled, so the ROM's 50 Hz handler
   never touches the zero page or the screen while the program runs.
 
@@ -98,6 +103,59 @@ empty string and is normalised by `rt_fix_sa`/`rt_fix_sb`.
 * `ON ... GOTO/GOSUB` converts the selector to an integer and emits a compare
   chain; out-of-range selectors jump past the chain to the next statement.
   Each `GOSUB` target pushes its own return address.
+
+## Keyboard
+
+The Oric keyboard is a passive 8 × 8 matrix. `rt_key_scan` selects a row with
+VIA port B bits 0–2, selects a column with the PSG's I/O port (register 14,
+active low) and reads VIA port B bit 3. The PSG is addressed through the VIA's
+port A and its `BC1`/`BDIR` lines on `CA2`/`CB2`, so the routine pulses the
+peripheral control register (`$030C`) around each write to `$030F` in the same
+sequence used by OSDK's ROM-free keyboard sample.
+
+The map is indexed `row*8 + column`, columns 0–7 being `PA0`–`PA7`:
+
+```
+row 0  '7' 'N' '5' 'V' --  '1' 'X' '3'
+row 1  'J' 'T' 'R' 'F' --  ESC 'Q' 'D'
+row 2  'M' '6' 'B' '4' --  'Z' '2' 'C'
+row 3  SP  ',' '.' --  --  --  --  --
+row 4  'K' '9' ';' '-' --  --  '\'  '''
+row 5  'U' 'I' 'O' 'P' --  DEL ']' '['
+row 6  'Y' 'H' 'G' 'E' --  'A' 'S' 'W'
+row 7  '8' 'L' '0' '/' --  RET --  '='
+```
+
+`rt_keymap_shift` holds the shifted characters: lower case letters and the
+symbols above the digits. Both shift keys (row 3 and row 7, column 4) set a
+flag; the whole matrix is scanned first so a shift seen after the character
+still applies. Arrow, CTRL, FCTN and CAPS have no ASCII code and read as zero.
+`rt_wait_key` blocks until a key goes down and then until it is released,
+followed by a short debounce delay, so holding a key types one character.
+`rt_input_line` accumulates up to 78 characters in `rt_iline`, echoing them
+through `rt_putc` and handling `DELETE`; `rt_input_check` validates a number
+before `rt_str_to_num` converts it.
+
+## Graphics
+
+HIRES pixels live at `$A000 + y*40 + x/6`. Within a byte the six pixels are
+bits 5 down to 0, bit 5 being the leftmost, and a set bit means ink. A byte
+whose bits 5 and 6 are both clear would be a serial attribute to the ULA, so
+every pixel byte keeps bit 6 set and a cleared screen is filled with `$40`.
+
+`rt_set_pixel` divides x by six by repeated subtraction, computes the row
+offset with `rt_mul16`, ORs in the mask and stores the byte. `rt_draw` is a
+Bresenham line using a signed 16 bit error term (`rt_cmp_signed` compares the
+values, `rt_dx`/`rt_dy`/`rt_sx`/`rt_sy` hold the deltas and directions) and
+leaves the cursor at the end point. `rt_circle` is the midpoint circle
+algorithm: it walks `x` down from the radius while `y` climbs, keeps the error
+term in `rt_cerr`, and plots eight symmetric points per step through
+`rt_plot_off`. Coordinates that fall outside the bitmap are dropped by the
+bounds check in `rt_set_pixel` rather than clipped, and a radius above 199 is
+clamped so a stray value cannot spin for ever.
+
+`HIRES` fills `$A000`–`$BF3F` with `$40` and writes `$1E` to `$BFDF`; `CLS`
+writes `$1C` to `$BFDF`, so both return the machine to a sane mode.
 
 ## DATA and RESTORE
 
@@ -158,6 +216,18 @@ text screen at `$BB80` (screen memory is pre-filled with spaces like a freshly
 booted machine). It is deliberately independent of the compiler's opcode
 tables. It is not cycle accurate and does not model the VIA, PSG, disk or
 cassette hardware, because compiled programs do not use them.
+
+The emulator also models the small part of the hardware the runtime touches:
+writes to `$0300` latch the keyboard row, writes to `$030F` latch the PSG
+column mask, and reads of `$0300` return the sense bit for the scheduled key
+events. `Machine.type_text()` schedules press/release windows in CPU cycles,
+which is how `INPUT`, `GET` and `KEY$` are tested without a GUI.
+
+`tests/test_oricutron.py` is optional: when `ORICUTRON` is set (or `oricutron`
+is on `PATH`) it boots the real emulator with a generated tape under the dummy
+SDL driver and fails if the emulator exits or rejects the image. It skips
+when the emulator or its ROMs are missing, and it cannot type `CLOADM""`, so
+it verifies boot and tape acceptance rather than the autorun jump.
 
 The suite has three layers:
 

@@ -28,7 +28,7 @@ STATEMENT_KEYWORDS = {
 
 FUNCTION_KEYWORDS = {
     "ABS", "SGN", "INT", "SQR", "RND", "PEEK", "LEN", "ASC", "CHR$", "STR$",
-    "VAL", "LEFT$", "MID$", "RIGHT$", "TAB", "SPC", "FRE", "POS", "SIN",
+    "VAL", "LEFT$", "MID$", "RIGHT$", "TAB", "SPC", "KEY$", "FRE", "POS", "SIN",
     "COS", "TAN", "ATN", "EXP", "LOG", "PI", "TRUE", "FALSE", "EOF", "SCRN$",
 }
 

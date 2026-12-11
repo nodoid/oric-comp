@@ -18,16 +18,16 @@ import os
 
 from .lexer import BasicError
 from .parser import (
-    ArrayRef, Assign, BinOp, Cls, Data, DefFn, Dim, End, FNCall, For,
-    FuncCall, Gosub, Goto, If, Next, Nop, Number, OnJump, Poke, Print, Read,
-    Restore, Return, StringLit, UnOp, VarRef,
+    ArrayRef, Assign, BinOp, Circle, Cls, Data, DefFn, Dim, Draw, End, FNCall,
+    For, FuncCall, Get, Gosub, Goto, Hires, If, Input, Next, Nop, Number,
+    OnJump, Plot, Poke, Print, Read, Restore, Return, StringLit, UnOp, VarRef,
 )
 
 RUNTIME_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                             "runtime.asm")
 ORG = 0x0500
 
-STRING_FUNCS = {"CHR$", "STR$", "LEFT$", "MID$", "RIGHT$"}
+STRING_FUNCS = {"CHR$", "STR$", "LEFT$", "MID$", "RIGHT$", "KEY$"}
 
 
 def fixed(value):
@@ -334,6 +334,11 @@ class CodeGen:
                     raise BasicError("CHR$ needs one argument", node.line)
                 self.gen_num(args[0], depth)
                 self.emit("jsr rt_str_chr")
+                return
+            if name == "KEY$":
+                if args:
+                    raise BasicError("KEY$ takes no arguments", node.line)
+                self.emit("jsr rt_key_str")
                 return
             if name == "STR$":
                 if len(args) != 1:
@@ -715,6 +720,51 @@ class CodeGen:
 
     def do_Cls(self, stmt):
         self.emit("jsr rt_cls")
+
+    def do_Input(self, stmt):
+        if stmt.prompt is not None:
+            self.gen_str(StringLit(stmt.prompt, stmt.line))
+            self.emit("jsr rt_input_prompt")
+        else:
+            self.emit("jsr rt_input_question")
+        for index, target in enumerate(stmt.targets):
+            if index:
+                self.emit("jsr rt_input_question")
+            if target.name.endswith("$"):
+                self.emit("jsr rt_input_str")
+                self.store_scalar(target.name, 2)
+            else:
+                self.emit("jsr rt_input_num")
+                self.store_scalar(target.name, 4)
+
+    def do_Get(self, stmt):
+        self.emit("jsr rt_get_char")
+        self.store_scalar(stmt.target.name, 2)
+
+    def do_Hires(self, stmt):
+        self.emit("jsr rt_hires")
+
+    def do_Plot(self, stmt):
+        self.gen_plot_args(stmt.x, stmt.y)
+        self.emit("jsr rt_plot")
+
+    def do_Draw(self, stmt):
+        self.gen_plot_args(stmt.x, stmt.y)
+        self.emit("jsr rt_draw")
+
+    def do_Circle(self, stmt):
+        self.gen_num(stmt.radius)
+        self.emit("jsr rt_fp_to_int")
+        self.emit("jsr rt_circle")
+
+    def gen_plot_args(self, x, y):
+        self.gen_num(x)
+        self.emit("jsr rt_fp_to_int")
+        self.copy_mem("rt_ia", "rt_ai", 2)
+        self.gen_num(y)
+        self.emit("jsr rt_fp_to_int")
+        self.copy_mem("rt_ia", "rt_ia2", 2)
+        self.copy_mem("rt_ai", "rt_ia", 2)
 
     def do_Poke(self, stmt):
         self.gen_num(stmt.address)

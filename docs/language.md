@@ -149,8 +149,64 @@ byte as a number. `address` is converted to an integer.
 
 ### CLS / TEXT
 
-Both clear the text screen (forty by twenty-eight characters at `$BB80`) and
-home the cursor.
+Both switch back to text mode, clear the text screen (forty by twenty-eight
+characters at `$BB80`) and home the cursor.
+
+### INPUT
+
+```
+INPUT ["prompt";] variable [, variable...]
+```
+
+Waits for a line from the keyboard. Without a prompt it prints `? `; with one
+it prints the prompt text followed by `? `. Characters are echoed as they are
+typed, `DELETE` erases, and `RETURN` ends the line. Numeric variables receive
+the number; anything that is not a number prints `?REDO FROM START` and asks
+again. String variables receive the line as typed, with a surrounding pair of
+quotes removed if present; the text is copied onto the string heap, so it is
+not overwritten by a later `INPUT`.
+
+Each variable in the list is read from its own line, so `INPUT A,B` asks for
+`A`, waits for `RETURN`, then asks for `B`. The interpreter would accept
+`1,2` on one line; that is the one deliberate difference here.
+
+The keyboard is read straight from the matrix, so compiled programs do not
+need the ROM's interrupt driven keyboard handler. Unshifted letters produce
+capitals and SHIFT produces lower case letters and the shifted symbols, as
+printed on the Oric keycaps. Caps lock is not modelled.
+
+### GET / KEY$
+
+`GET v$` waits for a single key press, without echoing it, and stores the
+character in the string variable. `KEY$` does not wait: it returns a
+one-character string containing the key that is down, or the empty string.
+```
+10 GET A$
+20 PRINT A$
+30 PRINT "WAITING: ";KEY$
+```
+
+### HIRES / PLOT / DRAW / CIRCLE
+
+```
+HIRES
+PLOT x,y
+DRAW x,y
+CIRCLE r
+```
+
+`HIRES` clears the 240 by 200 bitmap at `$A000` and switches the ULA to HIRES
+mode. The graphics cursor starts at 0,0; text output then goes to the three
+text lines at the bottom of the screen.
+
+`PLOT x,y` sets a pixel and moves the graphics cursor there. `DRAW x,y` draws
+a straight line from the cursor to `x,y` and leaves the cursor at `x,y`.
+`CIRCLE r` draws a circle of radius `r` centred on the current cursor.
+
+Coordinates outside the screen (x outside 0..239, y outside 0..199) are
+ignored; a radius above 199 is treated as 199. Graphics are monochrome: pixels
+are set in the current ink colour, with no `INK`, `PAPER` or `PATTERN`
+control, and there is no way to erase a pixel other than clearing the screen.
 
 ### END / STOP
 
@@ -178,6 +234,7 @@ visible.
 | `MID$(s$,a[,n])` | `n` characters from position `a` (1 based); without `n`, to the end |
 | `TAB(n)` | in `PRINT` only: move to column `n` |
 | `SPC(n)` | in `PRINT` only: `n` spaces |
+| `KEY$` | non blocking key read: one character string, or `""` |
 
 ## Operators
 
@@ -222,7 +279,9 @@ stop:
 * fixed point numbers instead of five-byte floats;
 * four fraction digits in `PRINT`;
 * full variable names, not two significant characters;
-* `INPUT`, graphics, sound and cassette/disk commands are compile errors;
+* `INPUT` reads one variable per line rather than accepting a comma separated list;
+* sound, colour and cassette/disk commands are compile errors;
+* graphics are monochrome and `PLOT` always sets pixels;
 * `AND`/`OR` convert to 16-bit integers (the interpreter uses 16-bit
   integers too, but floats are rounded differently);
 * `RND(x)` ignores `x`;

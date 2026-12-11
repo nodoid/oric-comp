@@ -10,7 +10,7 @@ are implemented by a small machine-code runtime linked into every image.
 $ python3 oc.py examples/hello.bas
 oc: examples/hello.bas -> examples/hello.tap
     tape name   HELLO
-    load/run at $0500-$1A53 (5460 bytes)
+    load/run at $0500-$21FE (7423 bytes)
     in Oricutron: insert the tape, then CLOADM""
 ```
 
@@ -60,6 +60,8 @@ ROM calls and does not depend on the machine's disk or banked systems.
 | Area | Supported |
 | --- | --- |
 | Statements | `PRINT` (`;` `,` `TAB` `SPC`), `LET`, `IF/THEN/ELSE`, `GOTO`, `GOSUB`, `RETURN`, `ON ... GOTO`, `ON ... GOSUB`, `FOR/NEXT/STEP`, `DIM`, `DATA`, `READ`, `RESTORE [line]`, `DEF FN`, `POKE`, `CLS`/`TEXT`, `REM`, `END`/`STOP` |
+| Input | `INPUT` (with an optional prompt), `GET`, `KEY$` (non blocking key read) |
+| Graphics | `HIRES`, `PLOT`, `DRAW`, `CIRCLE` on the 240×200 Oric HIRES screen |
 | Numbers | signed 16.16 fixed point, 32 bit arithmetic: `+ - * / ^ MOD`, comparisons, bitwise `AND`/`OR`/`NOT` |
 | Strings | literals, `+` concatenation, comparisons, `LEN`, `ASC`, `VAL`, `CHR$`, `STR$`, `LEFT$`, `MID$`, `RIGHT$` |
 | Numeric functions | `ABS`, `SGN`, `INT`, `SQR`, `RND`, `PEEK` |
@@ -72,25 +74,34 @@ runtime work is in [docs/internals.md](docs/internals.md).
 
 ### Not supported
 
-`INPUT`, `GET`, `HIRES`, `PLOT`, `DRAW`, `CIRCLE`, `FILL`, `SOUND`, `PLAY`,
-`INK`, `PAPER`, `CALL`, `LOAD`/`SAVE`, `CLOAD`/`CSAVE`, `LIST`/`RUN`/`NEW`,
-`TRON`/`TROFF`, `WAIT`, `SHOOT`/`ZAP`, and the trigonometric functions
-(`SIN`, `COS`, `TAN`, `ATN`, `EXP`, `LOG`) are rejected at compile time with a
-clear error naming the command. Nothing is silently mistranslated: if a program
-uses an unsupported statement the compile fails instead of producing code that
-misbehaves on the Oric.
+`SOUND`, `PLAY`, `FILL`, `INK`, `PAPER`, `CALL`, `LOAD`/`SAVE`,
+`CLOAD`/`CSAVE`, `LIST`/`RUN`/`NEW`, `TRON`/`TROFF`, `WAIT`, `SHOOT`/`ZAP`,
+and the trigonometric functions (`SIN`, `COS`, `TAN`, `ATN`, `EXP`, `LOG`) are
+rejected at compile time with a clear error naming the command. Nothing is
+silently mistranslated: if a program uses an unsupported statement the compile
+fails instead of producing code that misbehaves on the Oric.
+
+Graphics are monochrome: pixels are set in the current ink colour on a black
+background, with no `INK`/`PAPER`/`PATTERN` control. `PRINT` while in HIRES
+mode writes to the three text lines under the bitmap, and scrolling them is
+not supported.
 
 Other deliberate differences from the interpreter:
 
 * all numeric values are 16.16 fixed point, so the range is
   `-32768` to `32767.99998` with about five decimal digits, not the
   interpreter's five-byte floating point;
+* `INPUT` reads one value per line: `INPUT A,B` prompts for `A`, presses
+  RETURN, then prompts for `B`, where the interpreter would accept `1,2` on a
+  single line;
 * `PRINT` of a number shows at most four decimal places, truncated;
 * variables are case-insensitive but otherwise distinct by their full name
   (`TOTAL` and `TOT` are different variables, whereas the interpreter's
   two-character significance would merge them);
-* compiled programs run with interrupts disabled, so the ROM's keyboard scan
-  and cursor blink stop; screen output is written directly to `$BB80`.
+* compiled programs run with interrupts disabled, so the ROM's interrupt
+  driven keyboard scan and cursor blink stop; `INPUT`, `GET` and `KEY$` read
+  the keyboard matrix themselves, and screen output is written directly to
+  `$BB80`.
 
 ## Repository layout
 
@@ -120,8 +131,15 @@ make test
 
 The tests assemble the runtime, compile BASIC programs, write tape images,
 reload them and execute the machine code on the bundled 6502 emulator,
-comparing what appears in emulated Oric screen memory. That exercises the
-lexer, parser, code generator, assembler, tape writer and runtime together.
+comparing what appears in emulated Oric screen memory and HIRES bitmap. That
+exercises the lexer, parser, code generator, assembler, tape writer and runtime
+together, including the keyboard matrix (simulated VIA/PSG) for `INPUT`.
+
+If Oricutron is installed, `ORICUTRON=/path/to/oricutron make test` also boots
+the real emulator with a compiled tape and fails if it rejects the image or
+crashes. Oricutron offers no way to type `CLOADM""` from a script, so that
+test checks boot and tape acceptance, not the autorun jump itself; without
+Oricutron present it is skipped.
 
 The compiler and its runtime have not been run inside Oricutron in this
 environment (Oricutron is not installed here and its ROMs are not

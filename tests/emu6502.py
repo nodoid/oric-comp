@@ -97,14 +97,26 @@ class CPU:
         self.pc = 0
         self.p = U | I
         self.instructions = 0
+        self.cycles = 0
+        self.read_hook = None
+        self.write_hook = None
 
     # -- memory and stack -------------------------------------------------
 
     def read(self, address):
-        return self.mem[address & 0xFFFF]
+        address &= 0xFFFF
+        if self.read_hook is not None:
+            value = self.read_hook(address)
+            if value is not None:
+                return value
+        return self.mem[address]
 
     def write(self, address, value):
-        self.mem[address & 0xFFFF] = value & 0xFF
+        address &= 0xFFFF
+        value &= 0xFF
+        self.mem[address] = value
+        if self.write_hook is not None:
+            self.write_hook(address, value)
 
     def read16(self, address):
         return self.read(address) | (self.read(address + 1) << 8)
@@ -208,6 +220,7 @@ class CPU:
             raise CPUError("illegal opcode $%02X at $%04X" % (opcode, self.pc - 1))
         name, mode = OPCODES[opcode]
         self.instructions += 1
+        self.cycles += 1
         handler = getattr(self, "_op_" + name)
         handler(mode)
 
@@ -445,6 +458,38 @@ SCREEN_BASE = 0xBB80
 SCREEN_WIDTH = 40
 SCREEN_HEIGHT = 28
 
+# Oric HIRES bitmap.
+HIRES_BASE = 0xA000
+HIRES_WIDTH = 240
+HIRES_HEIGHT = 200
+
+# VIA registers used by the keyboard.
+VIA_PB = 0x0300
+VIA_DDRB = 0x0302
+VIA_DDRA = 0x0303
+VIA_PCR = 0x030C
+VIA_ORA2 = 0x030F
+
+# Unshifted key positions, (row, column), matching the Oric matrix.
+KEY_POSITIONS = {
+    "7": (0, 0), "N": (0, 1), "5": (0, 2), "V": (0, 3), "1": (0, 5),
+    "X": (0, 6), "3": (0, 7),
+    "J": (1, 0), "T": (1, 1), "R": (1, 2), "F": (1, 3), "Q": (1, 6),
+    "D": (1, 7),
+    "M": (2, 0), "6": (2, 1), "B": (2, 2), "4": (2, 3), "Z": (2, 5),
+    "2": (2, 6), "C": (2, 7),
+    " ": (3, 0), ",": (3, 1), ".": (3, 2),
+    "K": (4, 0), "9": (4, 1), ";": (4, 2), "-": (4, 3), "\\": (4, 6),
+    "'": (4, 7),
+    "U": (5, 0), "I": (5, 1), "O": (5, 2), "P": (5, 3), "]": (5, 6),
+    "[": (5, 7),
+    "Y": (6, 0), "H": (6, 1), "G": (6, 2), "E": (6, 3), "A": (6, 5),
+    "S": (6, 6), "W": (6, 7),
+    "8": (7, 0), "L": (7, 1), "0": (7, 2), "/": (7, 3), "=": (7, 7),
+    "\r": (7, 5),
+}
+SHIFT_KEYS = {(3, 4), (7, 4)}
+
 
 class Machine:
     """A 6502 plus the Oric text screen, for headless test runs."""
@@ -456,6 +501,13 @@ class Machine:
         self.mem[SCREEN_BASE:SCREEN_BASE + SCREEN_WIDTH * SCREEN_HEIGHT] = \
             b" " * (SCREEN_WIDTH * SCREEN_HEIGHT)
         self.output = []
+        # Keyboard model: the PSG selects a column, VIA port B a row.
+        self.keys = set()
+        self.key_events = []      # (start cycle, end cycle, {(row, col)})
+        self.pb = 0xFF
+        self.psg_data = 0xFF
+        self.cpu.read_hook = self._read_io
+        self.cpu.write_hook = self._write_io
 
     def load(self, program, org=0x0500):
         self.mem[org:org + len(program)] = program
@@ -478,3 +530,53 @@ class Machine:
         while rows and not rows[-1]:
             rows.pop()
         return "\n".join(rows)
+
+    # -- keyboard / VIA model ---------------------------------------------
+
+    def _active_keys(self):
+        now = self.cpu.cycles
+        keys = set(self.keys)
+        for start, end, chord in self.key_events:
+            if start <= now < end:
+                keys |= chord
+        return keys
+
+    def _read_io(self, address):
+        if address == VIA_PB:
+            row = self.pb & 0x07
+            column_mask = self.psg_data
+            pressed = any(row == key_row and not (column_mask >> key_col) & 1
+                          for key_row, key_col in self._active_keys())
+            return (self.pb & 0xF8) | (0x08 if pressed else 0)
+        return None
+
+    def _write_io(self, address, value):
+        if address == VIA_PB:
+            # PB3 is an input on the Oric, so its latch bit is not set by a write.
+            self.pb = value & 0xF7
+        elif address == VIA_ORA2:
+            self.psg_data = value
+
+    def type_text(self, text, press=25000, gap=40000, shift=False,
+                  start_delay=150000):
+        """Schedule the characters of text as keyboard events."""
+        now = max([event[1] for event in self.key_events] +
+                  [self.cpu.cycles]) + start_delay
+        for char in text:
+            if shift and char.isalpha():
+                chord = {KEY_POSITIONS[char.upper()]} | SHIFT_KEYS
+            else:
+                chord = {KEY_POSITIONS[char]}
+            self.key_events.append((now, now + press, chord))
+            now += press + gap
+        return now
+
+    # -- HIRES helpers -----------------------------------------------------
+
+    def hires_byte(self, x, y):
+        return self.mem[HIRES_BASE + y * 40 + x // 6]
+
+    def hires_pixel(self, x, y):
+        if not (0 <= x < HIRES_WIDTH and 0 <= y < HIRES_HEIGHT):
+            raise ValueError("pixel outside the HIRES screen")
+        return 1 if self.hires_byte(x, y) & (0x20 >> (x % 6)) else 0

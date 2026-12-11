@@ -178,6 +178,8 @@ rt_cls_tail:
         lda #0
         sta rt_cursor_x
         sta rt_cursor_y
+        lda #$1C
+        sta $BFDF
         rts
 
 ; rt_print_str: print the NUL terminated string at rt_sa.
@@ -2162,6 +2164,849 @@ rt_mul16_skip:
         rts
 
 ; ---------------------------------------------------------------------------
+; Keyboard
+;
+; The Oric keyboard is an 8x8 matrix.  VIA port B bits 0-2 select the row,
+; the PSG's I/O port (register 14) selects the column (active low) and VIA
+; port B bit 3 reads the selected key (1 = pressed).  The key map is indexed
+; row*8 + column, columns 0-7 being PA0-PA7.  Nothing here needs interrupts,
+; so it works with the ROM's keyboard handler switched off.
+; ---------------------------------------------------------------------------
+
+rt_via_pb   = $0300
+rt_via_ddrb = $0302
+rt_via_ddra = $0303
+rt_via_pcr  = $030C
+rt_via_ora2 = $030F
+
+; rt_key_init: set up the ports and latch PSG register 14 (keyboard column).
+rt_key_init:
+        lda #$FF
+        sta rt_via_ddra
+        lda #$F7
+        sta rt_via_ddrb
+        lda #$0E
+        sta rt_via_ora2
+        lda #$FF
+        sta rt_via_pcr
+        lda #$DD
+        sta rt_via_pcr
+        rts
+
+; rt_key_scan: scan the whole matrix.  Returns A = ASCII code of the first
+; mapped key held down, or 0.  Shift is honoured (shift gives the lower case
+; letters and the shifted symbols, as the Oric keyboard legend shows).
+rt_key_scan:
+        lda #$FF
+        sta rt_kindex
+        lda #0
+        sta rt_kshift
+        jsr rt_key_init
+        ldx #0
+rt_ks_row:
+        stx rt_krow
+        txa
+        asl a
+        asl a
+        asl a
+        sta rt_krow8
+        lda rt_via_pb
+        and #$F8
+        sta rt_ktmp
+        txa
+        ora rt_ktmp
+        sta rt_via_pb
+        ldy #0
+rt_ks_col:
+        lda rt_key_masks,y
+        sta rt_via_ora2
+        lda #$FD
+        sta rt_via_pcr
+        lda #$DD
+        sta rt_via_pcr
+        nop
+        nop
+        nop
+        lda rt_via_pb
+        and #$08
+        beq rt_ks_next
+        cpx #3
+        bne rt_ks_chk_rshift
+        cpy #4
+        bne rt_ks_mapped
+        lda #1
+        sta rt_kshift
+        jmp rt_ks_next
+rt_ks_chk_rshift:
+        cpx #7
+        bne rt_ks_mapped
+        cpy #4
+        bne rt_ks_mapped
+        lda #1
+        sta rt_kshift
+        jmp rt_ks_next
+rt_ks_mapped:
+        lda rt_kindex
+        cmp #$FF
+        bne rt_ks_next
+        tya
+        ora rt_krow8
+        sta rt_kindex
+rt_ks_next:
+        iny
+        cpy #8
+        bcc rt_ks_col
+        ldx rt_krow
+        inx
+        cpx #8
+        bcc rt_ks_row
+        lda rt_via_pb
+        and #$F8
+        sta rt_via_pb
+        lda rt_kindex
+        cmp #$FF
+        beq rt_ks_none
+        tay
+        lda rt_kshift
+        beq rt_ks_plain
+        lda rt_keymap_shift,y
+        rts
+rt_ks_plain:
+        lda rt_keymap,y
+        rts
+rt_ks_none:
+        lda #0
+        rts
+
+; rt_key_masks: column select masks for PSG port A, column 0 first.
+rt_key_masks:
+        .byte $FE,$FD,$FB,$F7,$EF,$DF,$BF,$7F
+
+; Unshifted key map, row 0 first.  Zero means the key has no ASCII code.
+rt_keymap:
+        .byte 55,78,53,86,0,49,88,51
+        .byte 74,84,82,70,0,27,81,68
+        .byte 77,54,66,52,0,90,50,67
+        .byte 32,44,46,0,0,0,0,0
+        .byte 75,57,59,45,0,0,92,39
+        .byte 85,73,79,80,0,127,93,91
+        .byte 89,72,71,69,0,65,83,87
+        .byte 56,76,48,92,0,13,0,61
+
+; Shifted key map: letters go to lower case, digits to symbols.
+rt_keymap_shift:
+        .byte 38,110,37,118,0,33,120,35
+        .byte 106,116,114,102,0,27,113,100
+        .byte 109,94,98,36,0,122,64,99
+        .byte 32,60,62,0,0,0,0,0
+        .byte 107,40,59,95,0,0,124,39
+        .byte 117,105,111,112,0,127,125,123
+        .byte 121,104,103,101,0,97,115,119
+        .byte 42,108,41,124,0,13,0,61
+
+; rt_wait_key: block until a key is pressed and released.  Returns A = ASCII.
+rt_wait_key:
+        jsr rt_key_scan
+        beq rt_wait_key
+        sta rt_kchar
+rt_wait_key_up:
+        jsr rt_key_scan
+        bne rt_wait_key_up
+        lda #8
+        sta rt_ktmp
+rt_wait_debounce:
+        ldx #$FF
+rt_wait_debounce_x:
+        dex
+        bne rt_wait_debounce_x
+        dec rt_ktmp
+        bne rt_wait_debounce
+        lda rt_kchar
+        rts
+
+; rt_key_str: non blocking key read, result in rt_sa (empty when no key).
+rt_key_str:
+        jsr rt_key_scan
+        beq rt_key_str_empty
+        pha
+        ldx #1
+        jsr rt_alloc
+        pla
+        ldy #0
+        sta (rt_dst),y
+        lda rt_dst
+        sta rt_sa
+        lda rt_dst+1
+        sta rt_sa+1
+        rts
+rt_key_str_empty:
+        lda #0
+        sta rt_sa
+        sta rt_sa+1
+        rts
+
+; rt_get_char: wait for a key, no echo, result as a one character string.
+rt_get_char:
+        jsr rt_wait_key
+        pha
+        ldx #1
+        jsr rt_alloc
+        pla
+        ldy #0
+        sta (rt_dst),y
+        lda rt_dst
+        sta rt_sa
+        lda rt_dst+1
+        sta rt_sa+1
+        rts
+
+; ---------------------------------------------------------------------------
+; INPUT
+; ---------------------------------------------------------------------------
+
+; rt_input_prompt: print the prompt in rt_sa followed by "? ".
+rt_input_prompt:
+        jsr rt_print_str
+; rt_input_question: print the "? " prompt.
+rt_input_question:
+        lda #'?'
+        jsr rt_putc
+        lda #32
+        jmp rt_putc
+
+; rt_input_line: read and echo a line into rt_iline, terminated on RETURN.
+rt_input_line:
+        lda #0
+        sta rt_ilen
+rt_il_loop:
+        jsr rt_wait_key
+        cmp #13
+        beq rt_il_done
+        cmp #127
+        beq rt_il_back
+        cmp #32
+        bcc rt_il_loop
+        cmp #127
+        bcs rt_il_loop
+        ldx rt_ilen
+        cpx #78
+        bcs rt_il_loop
+        sta rt_iline,x
+        inc rt_ilen
+        jsr rt_putc
+        jmp rt_il_loop
+rt_il_back:
+        ldx rt_ilen
+        beq rt_il_loop
+        dec rt_ilen
+        lda rt_cursor_x
+        beq rt_il_loop
+        dec rt_cursor_x
+        lda #32
+        jsr rt_putc
+        jmp rt_il_loop
+rt_il_done:
+        ldx rt_ilen
+        lda #0
+        sta rt_iline,x
+        jsr rt_newline
+        rts
+
+; rt_input_check: carry set when rt_iline is not a valid number.
+rt_input_check:
+        ldy #0
+        ldx #0
+        lda #0
+        sta rt_kdot
+rt_ic_loop:
+        lda rt_iline,y
+        beq rt_ic_end
+        cmp #32
+        beq rt_ic_next
+        cmp #'-'
+        beq rt_ic_sign
+        cmp #'+'
+        beq rt_ic_sign
+        cmp #'.'
+        beq rt_ic_dot
+        cmp #'0'
+        bcc rt_ic_bad
+        cmp #'9'+1
+        bcs rt_ic_bad
+        inx
+        jmp rt_ic_next
+rt_ic_sign:
+        cpx #0
+        bne rt_ic_bad
+        jmp rt_ic_next
+rt_ic_dot:
+        lda rt_kdot
+        bne rt_ic_bad
+        lda #1
+        sta rt_kdot
+        jmp rt_ic_next
+rt_ic_next:
+        iny
+        jmp rt_ic_loop
+rt_ic_end:
+        cpx #0
+        beq rt_ic_bad
+        clc
+        rts
+rt_ic_bad:
+        sec
+        rts
+
+; rt_input_num: read a number into rt_ra, re-prompting on bad input.
+rt_input_num:
+rt_in_retry:
+        jsr rt_input_line
+        jsr rt_input_check
+        bcc rt_in_ok
+        lda #<rt_msg_redo
+        sta rt_sa
+        lda #>rt_msg_redo
+        sta rt_sa+1
+        jsr rt_print_str
+        jsr rt_newline
+        jsr rt_input_question
+        jmp rt_in_retry
+rt_in_ok:
+        lda #<rt_iline
+        sta rt_sa
+        lda #>rt_iline
+        sta rt_sa+1
+        jsr rt_str_to_num
+        rts
+
+; rt_input_str: read a line into a fresh heap string, result in rt_sa.
+rt_input_str:
+        jsr rt_input_line
+        lda #<rt_iline
+        sta rt_src
+        lda #>rt_iline
+        sta rt_src+1
+        ldx rt_ilen
+        cpx #2
+        bcc rt_is_go
+        ldy #0
+        lda (rt_src),y
+        cmp #34
+        bne rt_is_go
+        txa
+        sec
+        sbc #2
+        tax
+        inc rt_src
+        bne rt_is_go
+        inc rt_src+1
+rt_is_go:
+        cpx #0
+        beq rt_is_empty
+        jsr rt_alloc
+        ldy #0
+rt_is_copy:
+        cpx #0
+        beq rt_is_done
+        lda (rt_src),y
+        sta (rt_dst),y
+        iny
+        dex
+        jmp rt_is_copy
+rt_is_done:
+        lda rt_dst
+        sta rt_sa
+        lda rt_dst+1
+        sta rt_sa+1
+        rts
+rt_is_empty:
+        lda #0
+        sta rt_sa
+        sta rt_sa+1
+        rts
+
+rt_msg_redo:
+        .byte "?REDO FROM START",0
+
+; ---------------------------------------------------------------------------
+; HIRES graphics
+;
+; The bitmap is 240 x 200 pixels at $A000, 40 bytes per row, the six low
+; bits of a byte being six pixels with bit 5 leftmost and a set bit meaning
+; ink.  A byte with both bits 5 and 6 clear is a serial attribute rather than
+; pixels, so every pixel byte keeps bit 6 set.
+; ---------------------------------------------------------------------------
+
+; rt_hires: clear the bitmap and switch the ULA to HIRES.
+rt_hires:
+        jsr rt_hires_clear
+        lda #$1E
+        sta $BFDF
+        lda #0
+        sta rt_gx
+        sta rt_gx+1
+        sta rt_gy
+        sta rt_gy+1
+        sta rt_cursor_x
+        lda #25
+        sta rt_cursor_y
+        rts
+
+rt_hires_clear:
+        lda #$00
+        sta rt_ptr
+        lda #$A0
+        sta rt_ptr+1
+        ldx #31
+rt_hc_page:
+        ldy #0
+rt_hc_byte:
+        lda #$40
+        sta (rt_ptr),y
+        iny
+        bne rt_hc_byte
+        inc rt_ptr+1
+        dex
+        bne rt_hc_page
+        ldy #0
+rt_hc_tail:
+        lda #$40
+        sta (rt_ptr),y
+        iny
+        cpy #64
+        bne rt_hc_tail
+        rts
+
+; rt_plot: plot a pixel at rt_ia, rt_ia2 and make it the graphics cursor.
+rt_plot:
+        lda rt_ia
+        sta rt_gx
+        lda rt_ia+1
+        sta rt_gx+1
+        lda rt_ia2
+        sta rt_gy
+        lda rt_ia2+1
+        sta rt_gy+1
+        jmp rt_set_pixel
+
+; rt_set_pixel: set the pixel at the graphics cursor (rt_gx, rt_gy).
+rt_set_pixel:
+        lda rt_gy+1
+        bne rt_sp_done
+        lda rt_gy
+        cmp #200
+        bcs rt_sp_done
+        lda rt_gx+1
+        bne rt_sp_done
+        lda rt_gx
+        ldx #0
+rt_sp_div6:
+        cmp #6
+        bcc rt_sp_div6_done
+        sbc #6
+        inx
+        jmp rt_sp_div6
+rt_sp_div6_done:
+        sta rt_irem
+        stx rt_icol
+        lda rt_gy
+        sta rt_ia
+        lda rt_gy+1
+        sta rt_ia+1
+        lda #40
+        sta rt_ia2
+        lda #0
+        sta rt_ia2+1
+        jsr rt_mul16
+        lda rt_ia
+        clc
+        adc rt_icol
+        sta rt_ia
+        lda rt_ia+1
+        adc #0
+        sta rt_ia+1
+        lda rt_ia
+        clc
+        adc #$00
+        sta rt_ptr
+        lda rt_ia+1
+        adc #$A0
+        sta rt_ptr+1
+        ldy rt_irem
+        lda rt_pixel_masks,y
+        ldy #0
+        ora (rt_ptr),y
+        ora #$40
+        sta (rt_ptr),y
+rt_sp_done:
+        rts
+
+rt_pixel_masks:
+        .byte $20,$10,$08,$04,$02,$01
+
+; rt_draw: draw a line from the graphics cursor to rt_ia, rt_ia2.
+rt_draw:
+        lda rt_ia
+        sta rt_x1
+        lda rt_ia+1
+        sta rt_x1+1
+        lda rt_ia2
+        sta rt_y1
+        lda rt_ia2+1
+        sta rt_y1+1
+        lda rt_gx
+        sta rt_x0
+        lda rt_gx+1
+        sta rt_x0+1
+        lda rt_gy
+        sta rt_y0
+        lda rt_gy+1
+        sta rt_y0+1
+        jsr rt_draw_dx
+        jsr rt_draw_dy
+        lda rt_dx
+        clc
+        adc rt_dy
+        sta rt_err
+        lda rt_dx+1
+        adc rt_dy+1
+        sta rt_err+1
+rt_draw_loop:
+        lda rt_x0
+        sta rt_gx
+        lda rt_x0+1
+        sta rt_gx+1
+        lda rt_y0
+        sta rt_gy
+        lda rt_y0+1
+        sta rt_gy+1
+        jsr rt_set_pixel
+        lda rt_x0
+        cmp rt_x1
+        bne rt_draw_steps
+        lda rt_x0+1
+        cmp rt_x1+1
+        bne rt_draw_steps
+        lda rt_y0
+        cmp rt_y1
+        bne rt_draw_steps
+        lda rt_y0+1
+        cmp rt_y1+1
+        bne rt_draw_steps
+        rts
+rt_draw_steps:
+        lda rt_err
+        asl a
+        sta rt_e2
+        lda rt_err+1
+        rol a
+        sta rt_e2+1
+        lda rt_e2
+        sta rt_cmpa
+        lda rt_e2+1
+        sta rt_cmpa+1
+        lda rt_dy
+        sta rt_cmpb
+        lda rt_dy+1
+        sta rt_cmpb+1
+        jsr rt_cmp_signed
+        cmp #0
+        beq rt_draw_no_y
+        clc
+        lda rt_err
+        adc rt_dy
+        sta rt_err
+        lda rt_err+1
+        adc rt_dy+1
+        sta rt_err+1
+        clc
+        lda rt_x0
+        adc rt_sx
+        sta rt_x0
+        lda rt_x0+1
+        adc rt_sx+1
+        sta rt_x0+1
+rt_draw_no_y:
+        lda rt_dx
+        sta rt_cmpa
+        lda rt_dx+1
+        sta rt_cmpa+1
+        lda rt_e2
+        sta rt_cmpb
+        lda rt_e2+1
+        sta rt_cmpb+1
+        jsr rt_cmp_signed
+        cmp #0
+        beq rt_draw_continue
+        clc
+        lda rt_err
+        adc rt_dx
+        sta rt_err
+        lda rt_err+1
+        adc rt_dx+1
+        sta rt_err+1
+        clc
+        lda rt_y0
+        adc rt_sy
+        sta rt_y0
+        lda rt_y0+1
+        adc rt_sy+1
+        sta rt_y0+1
+rt_draw_continue:
+        jmp rt_draw_loop
+
+; rt_draw_dx: dx = |x1-x0|, sx = direction.
+rt_draw_dx:
+        sec
+        lda rt_x1
+        sbc rt_x0
+        sta rt_dx
+        lda rt_x1+1
+        sbc rt_x0+1
+        sta rt_dx+1
+        bmi rt_ddx_neg
+        lda #1
+        sta rt_sx
+        lda #0
+        sta rt_sx+1
+        rts
+rt_ddx_neg:
+        lda #$FF
+        sta rt_sx
+        sta rt_sx+1
+        sec
+        lda #0
+        sbc rt_dx
+        sta rt_dx
+        lda #0
+        sbc rt_dx+1
+        sta rt_dx+1
+        rts
+
+; rt_draw_dy: dy = -|y1-y0|, sy = direction.
+rt_draw_dy:
+        sec
+        lda rt_y1
+        sbc rt_y0
+        sta rt_dy
+        lda rt_y1+1
+        sbc rt_y0+1
+        sta rt_dy+1
+        bmi rt_ddy_neg
+        lda #1
+        sta rt_sy
+        lda #0
+        sta rt_sy+1
+        sec
+        lda #0
+        sbc rt_dy
+        sta rt_dy
+        lda #0
+        sbc rt_dy+1
+        sta rt_dy+1
+        rts
+rt_ddy_neg:
+        lda #$FF
+        sta rt_sy
+        sta rt_sy+1
+        rts
+
+; rt_cmp_signed: A = 1 when (rt_cmpa >= rt_cmpb), 0 otherwise.
+rt_cmp_signed:
+        sec
+        lda rt_cmpa
+        sbc rt_cmpb
+        lda rt_cmpa+1
+        sbc rt_cmpb+1
+        bvc rt_cmp_ok
+        eor #$80
+rt_cmp_ok:
+        bmi rt_cmps_less
+        lda #1
+        rts
+rt_cmps_less:
+        lda #0
+        rts
+
+; rt_circle: midpoint circle of radius rt_ia around the graphics cursor.
+rt_circle:
+        lda rt_ia
+        sta rt_cr
+        lda rt_ia+1
+        sta rt_cr+1
+        lda rt_cr+1
+        bne rt_circle_clamp
+        lda rt_cr
+        cmp #200
+        bcc rt_circle_ok
+rt_circle_clamp:
+        lda #199
+        sta rt_cr
+        lda #0
+        sta rt_cr+1
+rt_circle_ok:
+        lda rt_gx
+        sta rt_cx
+        lda rt_gx+1
+        sta rt_cx+1
+        lda rt_gy
+        sta rt_cy
+        lda rt_gy+1
+        sta rt_cy+1
+        lda rt_cr
+        sta rt_cxx
+        lda rt_cr+1
+        sta rt_cxx+1
+        lda #0
+        sta rt_cyy
+        sta rt_cyy+1
+        sta rt_cerr
+        sta rt_cerr+1
+rt_circle_loop:
+        lda rt_cxx
+        sta rt_cmpa
+        lda rt_cxx+1
+        sta rt_cmpa+1
+        lda rt_cyy
+        sta rt_cmpb
+        lda rt_cyy+1
+        sta rt_cmpb+1
+        jsr rt_cmp_signed
+        cmp #0
+        beq rt_circle_done
+        jsr rt_circle_plot8
+        inc rt_cyy
+        bne rt_circle_after_y
+        inc rt_cyy+1
+rt_circle_after_y:
+        lda rt_cerr+1
+        bmi rt_circle_y_step
+        ora rt_cerr
+        beq rt_circle_y_step
+        lda rt_cxx
+        sec
+        sbc #1
+        sta rt_cxx
+        lda rt_cxx+1
+        sbc #0
+        sta rt_cxx+1
+        sec
+        lda rt_cyy
+        sbc rt_cxx
+        sta rt_ctmp
+        lda rt_cyy+1
+        sbc rt_cxx+1
+        sta rt_ctmp+1
+        asl rt_ctmp
+        rol rt_ctmp+1
+        inc rt_ctmp
+        bne rt_circle_add
+        inc rt_ctmp+1
+        jmp rt_circle_add
+rt_circle_y_step:
+        lda rt_cyy
+        asl a
+        sta rt_ctmp
+        lda rt_cyy+1
+        rol a
+        sta rt_ctmp+1
+        inc rt_ctmp
+        bne rt_circle_add
+        inc rt_ctmp+1
+rt_circle_add:
+        clc
+        lda rt_cerr
+        adc rt_ctmp
+        sta rt_cerr
+        lda rt_cerr+1
+        adc rt_ctmp+1
+        sta rt_cerr+1
+        jmp rt_circle_loop
+rt_circle_done:
+        rts
+
+; rt_circle_plot8: plot the eight symmetric points of the current step.
+rt_circle_plot8:
+        jsr rt_circle_set_px
+        jsr rt_circle_set_py
+        jsr rt_plot_off
+        jsr rt_circle_neg_py
+        jsr rt_plot_off
+        jsr rt_circle_neg_px
+        jsr rt_plot_off
+        jsr rt_circle_neg_py
+        jsr rt_plot_off
+        lda rt_px
+        sta rt_ctmp
+        lda rt_px+1
+        sta rt_ctmp+1
+        lda rt_py
+        sta rt_px
+        lda rt_py+1
+        sta rt_px+1
+        lda rt_ctmp
+        sta rt_py
+        lda rt_ctmp+1
+        sta rt_py+1
+        jsr rt_plot_off
+        jsr rt_circle_neg_px
+        jsr rt_plot_off
+        jsr rt_circle_neg_py
+        jsr rt_plot_off
+        jsr rt_circle_neg_px
+        jsr rt_plot_off
+        rts
+
+rt_circle_set_px:
+        lda rt_cxx
+        sta rt_px
+        lda rt_cxx+1
+        sta rt_px+1
+        rts
+rt_circle_set_py:
+        lda rt_cyy
+        sta rt_py
+        lda rt_cyy+1
+        sta rt_py+1
+        rts
+rt_circle_neg_px:
+        sec
+        lda #0
+        sbc rt_px
+        sta rt_px
+        lda #0
+        sbc rt_px+1
+        sta rt_px+1
+        rts
+rt_circle_neg_py:
+        sec
+        lda #0
+        sbc rt_py
+        sta rt_py
+        lda #0
+        sbc rt_py+1
+        sta rt_py+1
+        rts
+
+; rt_plot_off: plot (rt_cx + rt_px, rt_cy + rt_py).
+rt_plot_off:
+        clc
+        lda rt_cx
+        adc rt_px
+        sta rt_gx
+        lda rt_cx+1
+        adc rt_px+1
+        sta rt_gx+1
+        clc
+        lda rt_cy
+        adc rt_py
+        sta rt_gy
+        lda rt_cy+1
+        adc rt_py+1
+        sta rt_gy+1
+        jmp rt_set_pixel
+
+; ---------------------------------------------------------------------------
 ; Errors
 ; ---------------------------------------------------------------------------
 rt_error:
@@ -2310,3 +3155,39 @@ rt_rows:
         .word 960,1000,1040,1080
 rt_pow10:
         .word 10000,1000,100,10,1
+
+; Keyboard, INPUT and graphics workspace.
+rt_krow     .res 1
+rt_krow8    .res 1
+rt_kindex   .res 1
+rt_kshift   .res 1
+rt_kchar    .res 1
+rt_ktmp     .res 1
+rt_kdot     .res 1
+rt_ilen     .res 1
+rt_iline    .res 80
+rt_gx       .res 2
+rt_gy       .res 2
+rt_icol     .res 1
+rt_irem     .res 1
+rt_x0       .res 2
+rt_y0       .res 2
+rt_x1       .res 2
+rt_y1       .res 2
+rt_dx       .res 2
+rt_dy       .res 2
+rt_sx       .res 2
+rt_sy       .res 2
+rt_err      .res 2
+rt_e2       .res 2
+rt_cmpa     .res 2
+rt_cmpb     .res 2
+rt_cx       .res 2
+rt_cy       .res 2
+rt_px       .res 2
+rt_py       .res 2
+rt_cxx      .res 2
+rt_cyy      .res 2
+rt_cerr     .res 2
+rt_cr       .res 2
+rt_ctmp     .res 2

@@ -24,14 +24,16 @@ def normalise(text):
     return lines
 
 
-def run_basic(source):
+def run_basic(source, typed=None, shift=False):
     result = compile_text(source)
     machine = emu6502.Machine()
     machine.load(result.code, ORG)
+    if typed:
+        machine.type_text(typed, shift=shift)
     cpu = machine.cpu
     cpu.pc = ORG
     halt = result.symbols["rt_halt"]
-    for step in range(4_000_000):
+    for step in range(6_000_000):
         if cpu.pc == halt:
             return machine, result
         cpu.step()
@@ -154,10 +156,93 @@ class CompileTest(unittest.TestCase):
         self.assertEqual(entry["name"], "TEST")
         self.assertEqual(entry["data"], result.code)
 
-    def test_unsupported_input_is_reported(self):
+    def test_unsupported_commands_are_reported(self):
         with self.assertRaises(BasicError) as caught:
-            compile_text("10 INPUT A\n")
+            compile_text("10 SOUND 1,2,3\n")
         self.assertIn("not supported", str(caught.exception))
+
+    def test_input_numbers_strings_and_get(self):
+        machine, _ = run_basic("""
+10 CLS
+20 INPUT "NAME";N$
+30 PRINT "HI ";N$
+40 INPUT "AGE";A
+50 PRINT A*2
+60 GET K$
+70 PRINT "KEY ";K$
+80 END
+""", typed="BOB\r21\rZ")
+        self.assertEqual(normalise(machine.screen_text()),
+                         ["NAME? BOB", "HI BOB", "AGE? 21", "42", "KEY Z"])
+
+    def test_input_rejects_bad_numbers(self):
+        machine, _ = run_basic("""
+10 CLS
+20 INPUT A
+30 PRINT A
+40 END
+""", typed="ABC\r7\r")
+        rows = normalise(machine.screen_text())
+        self.assertEqual(rows[0], "? ABC")
+        self.assertIn("?REDO FROM START", rows)
+        self.assertEqual(rows[-1], "7")
+
+    def test_input_shifted_letters(self):
+        machine, _ = run_basic("""
+10 CLS
+20 INPUT N$
+30 PRINT N$
+40 END
+""", typed="abc\r", shift=True)
+        self.assertEqual(normalise(machine.screen_text()), ["? abc", "abc"])
+
+    def test_key_dollar_is_empty_without_a_press(self):
+        machine, _ = run_basic("""
+10 CLS
+20 A$=KEY$
+30 PRINT "LEN";LEN(A$)
+40 END
+""")
+        self.assertEqual(normalise(machine.screen_text()), ["LEN 0"])
+
+    def test_hires_plot_draw_circle(self):
+        machine, _ = run_basic("""
+10 CLS
+20 HIRES
+30 PLOT 0,0
+40 PLOT 5,1
+50 PLOT 6,1
+60 DRAW 20,1
+70 CIRCLE 5
+80 END
+""")
+        self.assertEqual(machine.mem[0xBFDF], 0x1E)
+        for x, y in [(0, 0), (5, 1), (6, 1), (10, 1), (20, 1),
+                     (25, 1), (15, 1), (20, 6)]:
+            self.assertEqual(machine.hires_pixel(x, y), 1, "(%d,%d)" % (x, y))
+        for x, y in [(100, 100), (0, 1), (5, 2)]:
+            self.assertEqual(machine.hires_pixel(x, y), 0, "(%d,%d)" % (x, y))
+
+    def test_draw_diagonal(self):
+        machine, _ = run_basic("""
+10 CLS
+20 HIRES
+30 DRAW 10,10
+40 END
+""")
+        for x, y in [(0, 0), (5, 5), (10, 10), (3, 4), (10, 0)]:
+            expected = 1 if x == y else 0
+            self.assertEqual(machine.hires_pixel(x, y), expected,
+                             "(%d,%d)" % (x, y))
+
+    def test_cls_returns_to_text_mode(self):
+        machine, _ = run_basic("""
+10 CLS
+20 HIRES
+30 CLS
+40 END
+""")
+        self.assertEqual(machine.mem[0xBFDF], 0x1C)
 
     def test_missing_line_is_reported(self):
         with self.assertRaises(BasicError) as caught:

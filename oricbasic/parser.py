@@ -187,6 +187,43 @@ class DefFn(Node):
         self.expr = expr
 
 
+class Input(Node):
+    def __init__(self, prompt, targets, line=None):
+        super().__init__(line)
+        self.prompt = prompt
+        self.targets = targets
+
+
+class Get(Node):
+    def __init__(self, target, line=None):
+        super().__init__(line)
+        self.target = target
+
+
+class Hires(Node):
+    pass
+
+
+class Plot(Node):
+    def __init__(self, x, y, line=None):
+        super().__init__(line)
+        self.x = x
+        self.y = y
+
+
+class Draw(Node):
+    def __init__(self, x, y, line=None):
+        super().__init__(line)
+        self.x = x
+        self.y = y
+
+
+class Circle(Node):
+    def __init__(self, radius, line=None):
+        super().__init__(line)
+        self.radius = radius
+
+
 class Nop(Node):
     pass
 
@@ -311,9 +348,8 @@ class Parser:
             handler = getattr(self, "stmt_" + word.replace("$", "_str"), None)
             if handler is not None:
                 return handler()
-            if word in ("INPUT", "HIRES", "PLOT", "DRAW", "CIRCLE", "SOUND",
-                        "PLAY", "INK", "PAPER", "LOAD", "SAVE", "CLOAD",
-                        "CSAVE", "NEW", "RUN", "LIST", "GET", "CONT", "TRON",
+            if word in ("SOUND", "PLAY", "INK", "PAPER", "LOAD", "SAVE",
+                        "CLOAD", "CSAVE", "NEW", "RUN", "LIST", "CONT", "TRON",
                         "TROFF", "SHOOT", "ZAP", "FILL", "WAIT", "CALL"):
                 raise BasicError("%s is not supported by this compiler" % word,
                                  self.number)
@@ -535,6 +571,56 @@ class Parser:
         value = self.parse_expr()
         return Poke(address, value, self.number)
 
+    def stmt_INPUT(self):
+        self.pos += 1
+        prompt = None
+        token = self.peek()
+        if token is not None and token.kind == "string":
+            prompt = self.take().value
+            if not (self.accept_punct(";") or self.accept_punct(",")):
+                raise BasicError("expected ';' after the INPUT prompt", self.number)
+        targets = []
+        while True:
+            target = self.parse_lvalue()
+            if not isinstance(target, VarRef):
+                raise BasicError("INPUT only supports simple variables",
+                                 self.number)
+            targets.append(target)
+            if not self.accept_punct(","):
+                break
+        if not targets:
+            raise BasicError("INPUT needs a variable", self.number)
+        return Input(prompt, targets, self.number)
+
+    def stmt_GET(self):
+        self.pos += 1
+        target = self.parse_lvalue()
+        if not target.name.endswith("$"):
+            raise BasicError("GET needs a string variable", self.number)
+        return Get(target, self.number)
+
+    def stmt_HIRES(self):
+        self.pos += 1
+        return Hires(self.number)
+
+    def stmt_PLOT(self):
+        self.pos += 1
+        x = self.parse_expr()
+        if not self.accept_punct(","):
+            raise BasicError("PLOT needs an X and a Y coordinate", self.number)
+        return Plot(x, self.parse_expr(), self.number)
+
+    def stmt_DRAW(self):
+        self.pos += 1
+        x = self.parse_expr()
+        if not self.accept_punct(","):
+            raise BasicError("DRAW needs an X and a Y coordinate", self.number)
+        return Draw(x, self.parse_expr(), self.number)
+
+    def stmt_CIRCLE(self):
+        self.pos += 1
+        return Circle(self.parse_expr(), self.number)
+
     def stmt_DEF(self):
         self.pos += 1
         self.expect_kw("FN")
@@ -649,7 +735,7 @@ class Parser:
             return FNCall(name.value, args, self.number)
         if token.kind == "keyword" and token.value in FUNCTION_KEYWORDS:
             name = token.value
-            if name in ("PI",):
+            if name in ("PI", "KEY$"):
                 return FuncCall(name, [], self.number)
             self.expect_punct("(")
             args = []
