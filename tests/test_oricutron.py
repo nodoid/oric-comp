@@ -50,7 +50,10 @@ class OricutronTest(unittest.TestCase):
         env = dict(os.environ)
         env.setdefault("SDL_VIDEODRIVER", "dummy")
         env.setdefault("SDL_AUDIODRIVER", "dummy")
-        command = [ORICUTRON, "-m", "atmos", "-t", tape_path,
+        # -R soft matters when SDL runs without a real display: the dummy
+        # video driver cannot create an OpenGL context, so the default
+        # renderer would fail before the emulator ever starts.
+        command = [ORICUTRON, "-m", "atmos", "-R", "soft", "-t", tape_path,
                    "--turbotape", "on"]
         process = subprocess.Popen(command, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, env=env,

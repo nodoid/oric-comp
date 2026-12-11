@@ -186,7 +186,9 @@ rt_cls_tail:
         sta rt_cursor_x
         sta rt_cursor_y
         sta rt_mode
-        lda #$1C
+        ; Video mode attribute: 24-27 select TEXT, 28-31 select HIRES, and
+        ; $1A is text at 50Hz, the speed of a PAL Atmos.
+        lda #$1A
         sta $BFDF
         rts
 

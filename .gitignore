@@ -8,3 +8,6 @@ build/
 *.obj
 *.bin
 *.dsk
+
+# macOS
+.DS_Store

@@ -51,7 +51,9 @@ Other memory used at run time:
 * Text screen: `$BB80` to `$BFDF` (40 × 28 characters). The four attribute
   bytes at `$BFE0`–`$BFE3` are cleared at startup.
 * HIRES bitmap: `$A000` to `$BF3F`, 200 rows of 40 bytes. `$BFDF` is the ULA
-  video mode attribute: `$1E` selects HIRES, `$1C` selects text. The three
+  video mode attribute: attribute values 24–27 select text and 28–31 select
+  HIRES, with bit 1 choosing 60 Hz over 50 Hz. The runtime writes `$1E`
+  (HIRES, 50 Hz) and `$1A` (text, 50 Hz). The three
   text lines at the bottom of a HIRES screen read from `$BB80` onwards, which
   is why text output there uses cursor row 25 and the bitmap rows 176–199 are
   shared with it.
@@ -174,7 +176,7 @@ bounds check in `rt_set_pixel` rather than clipped, and a radius above 199 is
 clamped so a stray value cannot spin for ever.
 
 `HIRES` fills `$A000`–`$BF3F` with `$40`, blanks the three text lines at
-`$BF68`–`$BFDF` with spaces and writes `$1E` to `$BFDF`; `CLS` writes `$1C` to
+`$BF68`–`$BFDF` with spaces and writes `$1E` to `$BFDF`; `CLS` writes `$1A` to
 `$BFDF`, so both return the machine to a sane mode. Because the bottom right
 cell of the text screen is the mode byte, blanking row 27 while in HIRES mode
 writes `$1E` back afterwards.
@@ -250,8 +252,9 @@ which is how `INPUT`, `GET` and `KEY$` are tested without a GUI.
 `tests/test_oricutron.py` is optional: when `ORICUTRON` is set (or `oricutron`
 is on `PATH`) it boots the real emulator with a generated tape under the dummy
 SDL driver and fails if the emulator exits or rejects the image. It skips
-when the emulator or its ROMs are missing, and it cannot type `CLOADM""`, so
-it verifies boot and tape acceptance rather than the autorun jump.
+when the emulator or its ROMs are missing. The installed Oricutron build
+autoruns machine-code tapes, so the same tape path is exercised that a user
+sees, not just tape acceptance.
 
 The suite has three layers:
 

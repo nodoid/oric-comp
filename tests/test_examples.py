@@ -15,6 +15,11 @@ from oricbasic import tap                          # noqa: E402
 from oricbasic.compiler import ORG, compile_text   # noqa: E402
 
 
+# Examples that keep running by themselves: they are driven with a few key
+# presses for a fixed cycle budget instead of being traced to rt_halt.
+INTERACTIVE = {"pacman.bas"}
+
+
 def trace_halt(blob, halt_address, typed=None):
     entry = tap.read_tap(blob)[0]
     machine = emu6502.Machine()
@@ -41,8 +46,25 @@ class ExampleTest(unittest.TestCase):
                 entry = tap.read_tap(image)[0]
                 self.assertEqual(entry["start"], ORG)
                 self.assertTrue(entry["autorun"])
+                name = os.path.basename(path)
+                if name in INTERACTIVE:
+                    # The game loop returns only when a life is lost, so run it
+                    # for a while and check that it is playing: a maze in the
+                    # bitmap and no runtime error on the screen.
+                    machine = emu6502.Machine()
+                    machine.load(entry["data"], entry["start"])
+                    machine.type_text("DDDD", press=20000, gap=20000,
+                                      start_delay=3_500_000)
+                    cpu = machine.cpu
+                    cpu.pc = entry["start"]
+                    for _ in range(6_000_000):
+                        cpu.step()
+                    self.assertNotIn("ERROR", machine.screen_text())
+                    walls = machine.mem[0xA040:0xA040 + 40 * 160].count(255)
+                    self.assertGreater(walls, 50, "maze was not drawn")
+                    continue
                 # The demo asks for a name and a decoration before it runs.
-                typed = "BOB\r1" if os.path.basename(path) == "demo.bas" else None
+                typed = "BOB\r1" if name == "demo.bas" else None
                 machine = trace_halt(image, result.symbols["rt_halt"], typed)
                 self.assertTrue(machine.screen_text().strip(),
                                 "example produced no output")

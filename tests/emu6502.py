@@ -529,7 +529,10 @@ class Machine:
         rows = []
         for row in range(SCREEN_HEIGHT):
             base = SCREEN_BASE + row * SCREEN_WIDTH
-            text = "".join(chr(self.mem[base + col] & 0x7F)
+            # Bytes with bits 5 and 6 clear are serial attributes (colour,
+            # text style, video mode).  They occupy a cell but show as blank.
+            text = "".join(" " if (self.mem[base + col] & 0x60) == 0
+                           else chr(self.mem[base + col] & 0x7F)
                            for col in range(SCREEN_WIDTH))
             rows.append(text.rstrip())
         return rows

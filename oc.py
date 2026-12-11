@@ -4,8 +4,11 @@
     python3 oc.py examples/hello.bas
     python3 oc.py examples/hello.bas -o build/hello.tap --asm build/hello.asm
 
-The output is an Oric tape image with the autorun flag set, so in Oricutron
-(or on a real Oric) you type CLOADM"" and the compiled program starts.
+The output is an Oric tape image with the autorun flag set, so inserting it in
+Oricutron starts the compiled program by itself; on a real Oric you type
+CLOADM"" and it starts the same way.
+
+Written by Paul F. Johnson. Licence: DILLIGAF (see LICENSE).
 """
 
 from __future__ import annotations
@@ -89,7 +92,7 @@ def main(argv=None):
     print("    tape name   %s" % name)
     print("    load/run at $%04X-$%04X (%d bytes)"
           % (ORG, result.end_address, result.size))
-    print('    in Oricutron: insert the tape, then CLOADM""')
+    print('    in Oricutron: insert the tape (it autoruns); on a real Oric: CLOADM""')
     return 0
 
 

@@ -208,6 +208,25 @@ ignored; a radius above 199 is treated as 199. Graphics are monochrome: pixels
 are set in the current ink colour, with no `INK`, `PAPER` or `PATTERN`
 control, and there is no way to erase a pixel other than clearing the screen.
 
+There is no `INK` statement, but colour can be set from BASIC with `POKE`: the
+first byte of every 40 byte bitmap row is the ULA attribute for that scanline,
+so `POKE $A000 + y*40, ink` recolours row `y` (ink 1 is red, 2 green, 3 yellow,
+4 blue, 5 magenta, 6 cyan, 7 white). [`examples/pacman.bas`](../examples/pacman.bas)
+uses that for its coloured maze, Pac-Man and ghosts.
+
+Because the bitmap starts at `$A000`, a program that uses `HIRES` must end
+below `$A000`: the screen would otherwise overwrite the running code. `oc`
+enforces this — a `HIRES` program is limited to 39,680 bytes and a larger one
+fails with
+
+```
+oc: error: program is too large for HIRES: 40967 bytes, but the bitmap starts at
+$A000 and would overwrite the code, so a HIRES program may use at most 39680
+bytes (1287 over)
+```
+
+without `HIRES` a program may use 43,776 bytes.
+
 ### SOUND / PLAY
 
 ```

@@ -280,7 +280,7 @@ class CompileTest(unittest.TestCase):
 30 CLS
 40 END
 """)
-        self.assertEqual(machine.mem[0xBFDF], 0x1C)
+        self.assertEqual(machine.mem[0xBFDF], 0x1A)
 
     def test_missing_line_is_reported(self):
         with self.assertRaises(BasicError) as caught:
@@ -357,6 +357,18 @@ class CompileTest(unittest.TestCase):
 """)
         self.assertEqual(normalise(machine.screen_text()),
                          ["ORIC ATMOS", "ORIC/TMOS/RI"])
+
+    def test_hires_program_must_end_below_the_bitmap(self):
+        # $A000 is where HIRES draws, so a HIRES program that grows past it
+        # would overwrite itself; the compiler refuses it with a clear error.
+        filler = ",".join(["1"] * 6600)
+        source = "10 HIRES\n20 DATA %s\n30 END\n" % filler
+        with self.assertRaisesRegex(ValueError, r"too large for HIRES.*\$A000"):
+            compile_text(source)
+        # The same size without HIRES is still accepted.
+        plain = compile_text("10 DATA %s\n20 END\n" % filler)
+        self.assertGreater(plain.end_address, 0xA000)
+        self.assertLessEqual(plain.end_address, 0xB000)
 
 
 if __name__ == "__main__":
