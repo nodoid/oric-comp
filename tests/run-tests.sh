@@ -117,7 +117,9 @@ else
     # 2<3;7=7, 4>9, FOR I=1 TO 5 STEP 2:PRINT I:NEXT I) and the generated
     # program prints 14, 5, 1, 11, 0, 1, 3 and 5, one per line -- the 11 and
     # the 1 3 5 also cover `;`, `:` and a stepped loop.
-    run_screen oric/oc1.bas 300 "1451110135"
+    # The frame budget is generous: oc1 compiles the demo in about 360 frames
+    # now that payload copies go through rt_copy2/rt_copy4.
+    run_screen oric/oc1.bas 450 "1451110135"
 
     # Pac-Man: the maze is blue above the middle and green below it, so check
     # the attribute byte of two rows of the bitmap.

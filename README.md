@@ -278,7 +278,16 @@ the demo carry a loop: loop limits moved to `$B740` and the operand stack to
 `$B760`, so the code area starts at `$B780` instead of `$B800` and runs 640
 bytes to the helper library, of which the demo uses about 585.
 
-Known limits: the compiler image is 42,015 bytes, 2,273 short of the 44,288-byte
+Generated code was the other fat client: an assignment copied two or four
+bytes with a twelve or thirteen byte inline loop, and a compiler that mostly
+shuffles variables spent a third of its image on those loops. Copy sites now
+load an index into `rt_pair_table` -- a deduplicated list of source and
+destination address pairs -- and call `rt_copy2` or `rt_copy4`, five bytes a
+site, which took the image from 42,015 to 32,924 bytes (11,364 short of the
+limit). It costs a little speed: the demo compiles in about 350 frames where
+it used to take 300, which is why the test run gives it 450.
+
+Known limits: the compiler image is 32,924 bytes, 11,364 short of the 44,288-byte
 limit `oc` enforces. Two caps still bite at run time: the compiler's
 never-freed string heap takes about 250 characters of source (measured; the
 wall was nearer 115 before the parser started reusing the character in `C$`),

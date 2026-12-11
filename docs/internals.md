@@ -355,9 +355,13 @@ library at `$BA00`, so it is built with `--heap 0xB7`; `asm/mini.asm` must be
 assembled for base `$BA00` (that is what `make mini` does) because its internal
 `JSR`s are absolute.
 
-At 43 KB there is no room left for the runtime's string heap (it grows upwards
-from the end of the program and is never freed), so `oc1` compiles only a few
-statements: a source of more than about 250 characters already fills it.  The
+At 33 KB there is little room left for the runtime's string heap (it grows
+upwards from the end of the program and is never freed), so `oc1` compiles
+only a few statements: a source of more than about 250 characters already
+fills it.  Payload copies are the reason the image is this small: `oc` emits
+`LDA #<index>`/`JSR rt_copy2` or `rt_copy4` (five bytes) instead of a twelve or
+thirteen byte inline copy loop, and the index picks a source/destination pair
+from `rt_pair_table`, which `gen.c` deduplicates per program.  The
 generated code has its own wall — it starts at `$B780` and must stop before the
 helper library at `$BA00`, which leaves 640 bytes, of which the demo now uses
 about 585.  Two changes are needed before it can compile itself:

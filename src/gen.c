@@ -50,6 +50,13 @@ typedef struct {
     int line;
 } Jump;
 
+/* One entry of rt_pair_table: the source and destination of a repeated
+   payload copy.  The width is chosen by rt_copy2/rt_copy4 at the call. */
+typedef struct {
+    char *src;
+    char *dst;
+} CopyPair;
+
 typedef struct {
     Buf text;
     int counter;
@@ -89,6 +96,9 @@ typedef struct {
 
     Jump *jumps;
     int njumps, capjumps;
+
+    CopyPair *pairs;
+    int npairs, cappairs;
 
     Program *program;
 } Gen;
@@ -148,9 +158,40 @@ static char *new_label(Gen *gen, const char *prefix)
     return xstrdup(buffer);
 }
 
-static void copy_mem(Gen *gen, const char *source, const char *dest, int count)
+/* pair_index: the rt_pair_table slot for this copy, adding it if new.
+   Returns -1 when the table is full, and the caller then copies inline. */
+static int pair_index(Gen *gen, const char *source, const char *dest)
 {
     int i;
+    for (i = 0; i < gen->npairs; i++)
+        if (strcmp(gen->pairs[i].src, source) == 0 &&
+            strcmp(gen->pairs[i].dst, dest) == 0)
+            return i;
+    if (gen->npairs >= 250)
+        return -1;
+    if (gen->npairs == gen->cappairs) {
+        gen->cappairs = gen->cappairs ? gen->cappairs * 2 : 16;
+        gen->pairs = xrealloc(gen->pairs,
+                              sizeof(CopyPair) * (size_t)gen->cappairs);
+    }
+    gen->pairs[gen->npairs].src = xstrdup(source);
+    gen->pairs[gen->npairs].dst = xstrdup(dest);
+    return gen->npairs++;
+}
+
+static void copy_mem(Gen *gen, const char *source, const char *dest, int count)
+{
+    int i, index;
+    /* Two and four byte payload copies go through rt_copy2/rt_copy4: the
+       address pair lives in rt_pair_table and the site loads its index. */
+    if (count == 2 || count == 4) {
+        index = pair_index(gen, source, dest);
+        if (index >= 0) {
+            emit(gen, "lda #%d", index);
+            emit(gen, "jsr rt_copy%d", count);
+            return;
+        }
+    }
     if (count == 4) {
         char *loop = new_label(gen, "cp");
         emit(gen, "ldx #3");
@@ -1709,6 +1750,16 @@ static void emit_generated_data(Gen *gen)
         raw(gen, buffer);
     }
     raw(gen, "        .word $FFFF");
+    raw(gen, "rt_pair_table:");
+    if (gen->npairs == 0)
+        raw(gen, "        .word 0,0");
+    for (i = 0; i < gen->npairs; i++) {
+        char buffer[512];
+        snprintf(buffer, sizeof(buffer), "        .word %s,%s",
+                 gen->pairs[i].src, gen->pairs[i].dst);
+        raw(gen, buffer);
+    }
+
     raw(gen, "heap_start:");
     raw(gen, "");
 }

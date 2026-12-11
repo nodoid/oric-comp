@@ -1340,6 +1340,62 @@ rt_print_num_go:
 ; Strings.  rt_sa and rt_sb hold pointers; 0 means the empty string.
 ; ---------------------------------------------------------------------------
 
+; rt_copy2 / rt_copy4: copy two or four bytes between the address pair in
+; rt_pair_table.  A holds the index of a four-byte entry (source, then
+; destination).  An inline copy costs twelve or thirteen bytes at every site;
+; the indexed call costs five, and most sites repeat a handful of pairs.
+rt_copy2:
+        jsr rt_pair_src
+        ldy #1
+rt_copy2_loop:
+        lda (rt_tmp),y
+        sta (rt_dst),y
+        dey
+        bpl rt_copy2_loop
+        rts
+
+rt_copy4:
+        jsr rt_pair_src
+        ldy #3
+rt_copy4_loop:
+        lda (rt_tmp),y
+        sta (rt_dst),y
+        dey
+        bpl rt_copy4_loop
+        rts
+
+; rt_pair_src: A = index, leaves the source in rt_tmp and the destination in
+; rt_dst, and Y = 0.
+rt_pair_src:
+        sta rt_tmp2
+        lda #0
+        sta rt_tmp2+1
+        asl rt_tmp2
+        rol rt_tmp2+1
+        asl rt_tmp2
+        rol rt_tmp2+1
+        clc
+        lda rt_tmp2
+        adc #<rt_pair_table
+        sta rt_src
+        lda rt_tmp2+1
+        adc #>rt_pair_table
+        sta rt_src+1
+        ldy #0
+        lda (rt_src),y
+        sta rt_tmp
+        iny
+        lda (rt_src),y
+        sta rt_tmp+1
+        iny
+        lda (rt_src),y
+        sta rt_dst
+        iny
+        lda (rt_src),y
+        sta rt_dst+1
+        ldy #0
+        rts
+
 rt_alloc:
         ; X = number of characters (without terminator)
         lda rt_heap
