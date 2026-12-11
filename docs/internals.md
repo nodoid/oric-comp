@@ -331,15 +331,17 @@ the source lines:
    result, because the zero flag only saw the high byte.  A variable read
    emits `LDA` of `$B700+2*VI` and of the byte after it, so its scratch word
    must be stepped on to `VA+1` between the two;
-4. **run** the result with `CALL 46976`.
+4. **close** the code with an `RTS`, so a program without an `END` returns
+   instead of running into the RAM above it, and **run** it with `CALL 46976`.
 
 `FOR` keeps the limit, the address of the body and the step in a six-byte
-entry at `$B740` (the step is a compile-time constant, positive or negative);
-`NEXT` adds the step, then subtracts two 16-bit values and leaves the loop
-with `BCC`, jumping back to the body with an absolute `JMP` patched from that
-entry.  The sign of the step decides the operand order — `limit - var` for a
-positive step, `var - limit` for a negative one — so both directions end at
-the right iteration.
+entry at `$B740`.  The step is compiled like any other operand and stored in
+the entry at run time, except for a bare `FOR`, whose step of 1 is poked at
+compile time.  `NEXT` adds the step to the variable, subtracts the limit, and
+leaves the loop when the difference is zero or its sign differs from the
+step's (`EOR` of the two high bytes, then `BPL`), jumping back to the body with
+an absolute `JMP` patched from that entry.  Because the sign of the step is
+what decides, `STEP S` counts up or down with whatever `S` holds.
 
 The generated code calls the helper library in `asm/mini.asm` (`make mini`),
 which provides CLS, character output, decimal printing, multiply, divide and
@@ -355,10 +357,10 @@ assembled for base `$BA00` (that is what `make mini` does) because its internal
 
 At 43 KB there is no room left for the runtime's string heap (it grows upwards
 from the end of the program and is never freed), so `oc1` compiles only a few
-statements: the built-in demo of roughly 115 characters of source already
-fills it.  The generated code has its own wall — it starts at `$B780` and must
-stop before the helper library at `$BA00`, which leaves 640 bytes, enough for
-the demo and little else.  Two changes are needed before it can compile itself:
+statements: a source of more than about 250 characters already fills it.  The
+generated code has its own wall — it starts at `$B780` and must stop before the
+helper library at `$BA00`, which leaves 640 bytes, of which the demo now uses
+about 585.  Two changes are needed before it can compile itself:
 
 * parse character codes from a numeric array instead of `MID$` substrings, so
   the compiler allocates no strings;

@@ -233,7 +233,9 @@ Memory map used by the generated program: code at `$B780`, strings at
 `$B900`, helper library at `$BA00`, variables at `$B700`, loop limits at
 `$B740` and the operand stack at `$B760`.  The compiler is built with
 `--heap 0xB7` so its own string heap stops at `$B700` instead of overrunning
-the code it is generating.
+the code it is generating.  It also closes the generated code with an `RTS`,
+so a program that does not reach an `END` returns to the `CALL` instead of
+running on into the RAM above the code.
 
 ### Status: it runs
 
@@ -263,22 +265,25 @@ loaded its low byte twice (`W` was never moved on to `VA+1`), so `A=7:PRINT A`
 printed `1799`; and `FOR`/`NEXT` never looped at all, because `FOR` emitted a
 stray `ORA ($85,X)` (a mangled `ADC $10`) and `NEXT` compared the wrong way
 round with `SBC abs,X`, so any loop landed in the weeds. `NEXT` now adds the
-step and compares limit-minus-variable, leaving the loop with `BCC`; a `STEP`
-value is kept in the loop entry and its sign decides which way round that
-subtraction goes, so a negative step counts down. The keyword dispatch
-reads two slices rather than five and takes them with `MID$` lengths instead
-of `LEFT$(MID$(...))`, so it no longer copies the rest of the line at every
-statement. That heap relief, plus tightening the target data map, is what lets
+step kept in the loop entry and then compares variable-minus-limit, looping
+again when that difference is zero or its sign differs from the step's (`EOR`
+of the two high bytes and `BPL`). The step is compiled as an expression, so
+`FOR I=1 TO 9 STEP S` counts by whatever `S` holds, negative steps included.
+The keyword dispatch reads two slices rather than five and takes them with
+`MID$` lengths instead of `LEFT$(MID$(...))`, so it no longer copies the rest
+of the line at every statement, and `9000` now fetches the current character
+once into `C$` for the scanner to reuse, which cut the `MID$` calls per
+character from about ten to one. That heap relief, plus tightening the target data map, is what lets
 the demo carry a loop: loop limits moved to `$B740` and the operand stack to
 `$B760`, so the code area starts at `$B780` instead of `$B800` and runs 640
-bytes to the helper library, of which the demo uses about 550.
+bytes to the helper library, of which the demo uses about 585.
 
-Known limits: the compiler image is 44,246 bytes, 42 short of the `$B200`
-limit `oc` enforces, so there is room for only a few lines of input and little
-for new features without shrinking something else. Two caps bite long before
-that one at run time: the compiler's never-freed string heap takes about a
-hundred characters of source, and the generated code must stop short of the
-helper library at `$BA00`, which leaves 640 bytes for it. `PRINT` always ends
+Known limits: the compiler image is 42,015 bytes, 2,273 short of the 44,288-byte
+limit `oc` enforces. Two caps still bite at run time: the compiler's
+never-freed string heap takes about 250 characters of source (measured; the
+wall was nearer 115 before the parser started reusing the character in `C$`),
+and the generated code must stop short of the helper library at `$BA00`, which
+leaves 640 bytes for it -- the demo now uses about 585 of them. `PRINT` always ends
 with a newline -- a trailing `;` does not suppress it. Self-compilation is
 still out of reach. That needs two changes:
 
