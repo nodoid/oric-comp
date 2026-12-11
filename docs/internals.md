@@ -333,10 +333,13 @@ the source lines:
    must be stepped on to `VA+1` between the two;
 4. **run** the result with `CALL 46976`.
 
-`FOR` keeps the limit and the address of the body in a four-byte entry at
-`$B740`; `NEXT` increments the variable, subtracts it from the limit and
-leaves the loop with `BCC`, jumping back to the body with an absolute `JMP`
-patched from that entry.
+`FOR` keeps the limit, the address of the body and the step in a six-byte
+entry at `$B740` (the step is a compile-time constant, positive or negative);
+`NEXT` adds the step, then subtracts two 16-bit values and leaves the loop
+with `BCC`, jumping back to the body with an absolute `JMP` patched from that
+entry.  The sign of the step decides the operand order — `limit - var` for a
+positive step, `var - limit` for a negative one — so both directions end at
+the right iteration.
 
 The generated code calls the helper library in `asm/mini.asm` (`make mini`),
 which provides CLS, character output, decimal printing, multiply, divide and
@@ -352,7 +355,7 @@ assembled for base `$BA00` (that is what `make mini` does) because its internal
 
 At 43 KB there is no room left for the runtime's string heap (it grows upwards
 from the end of the program and is never freed), so `oc1` compiles only a few
-statements: the built-in demo of roughly 120 characters of source already
+statements: the built-in demo of roughly 115 characters of source already
 fills it.  The generated code has its own wall — it starts at `$B780` and must
 stop before the helper library at `$BA00`, which leaves 640 bytes, enough for
 the demo and little else.  Two changes are needed before it can compile itself:

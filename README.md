@@ -214,7 +214,7 @@ itself a BASIC program, compiled by `oc` into a machine-code tape, and it
 compiles another (small) BASIC program into machine code in RAM and runs it
 with `CALL`. It handles `LET` and arithmetic expressions, `PRINT` of strings
 and numbers (with `;` between items), `:` statement separators, `IF/THEN`,
-`GOTO`, `GOSUB`/`RETURN`, `FOR`/`NEXT`, `POKE`,
+`GOTO`, `GOSUB`/`RETURN`, `FOR`/`NEXT`/`STEP`, `POKE`,
 `PEEK`, `CALL`, `CLS`, `END` and `REM`, with a shunting-yard expression
 compiler and a patch list for forward references. The code it produces calls
 the small helper library in [`asm/mini.asm`](asm/mini.asm) (assembled and
@@ -239,9 +239,9 @@ the code it is generating.
 
 `oc1` compiles its built-in demo (six lines of BASIC held in `DATA`), emits
 them at `$B780` and `CALL`s them, and the generated program prints `14`, `5`,
-`1`, `11`, `0`, `6`, `1`, `2` and `3` on separate rows: `2+3*4`, `10-3-2`,
-`7/2 MOD 2`, `2<3;7=7` (two values on one row), `4>9:PRINT 6` (two statements
-after a colon) and `FOR I=1 TO 3:PRINT I:NEXT I` (a loop on one line). Getting
+`1`, `11`, `0`, `1`, `3` and `5` on separate rows: `2+3*4`, `10-3-2`,
+`7/2 MOD 2`, `2<3;7=7` (two values on one row), `4>9` and
+`FOR I=1 TO 5 STEP 2:PRINT I:NEXT I` (a stepped loop on one line). Getting
 there needed the temp stack at `$B700` to use
 absolute addressing (`AD`/`8D`, not the zero-page `A5`/`85`), `CALL` to jump to
 the trampoline at `$BB70` (`$B970` was a typo), the helper library assembled
@@ -262,16 +262,18 @@ loop, guarded against an item that consumes no input. Reading a variable also
 loaded its low byte twice (`W` was never moved on to `VA+1`), so `A=7:PRINT A`
 printed `1799`; and `FOR`/`NEXT` never looped at all, because `FOR` emitted a
 stray `ORA ($85,X)` (a mangled `ADC $10`) and `NEXT` compared the wrong way
-round with `SBC abs,X`, so any loop landed in the weeds. `NEXT` now compares
-limit-minus-variable and leaves the loop with `BCC`. The keyword dispatch
+round with `SBC abs,X`, so any loop landed in the weeds. `NEXT` now adds the
+step and compares limit-minus-variable, leaving the loop with `BCC`; a `STEP`
+value is kept in the loop entry and its sign decides which way round that
+subtraction goes, so a negative step counts down. The keyword dispatch
 reads two slices rather than five and takes them with `MID$` lengths instead
 of `LEFT$(MID$(...))`, so it no longer copies the rest of the line at every
 statement. That heap relief, plus tightening the target data map, is what lets
 the demo carry a loop: loop limits moved to `$B740` and the operand stack to
 `$B760`, so the code area starts at `$B780` instead of `$B800` and runs 640
-bytes to the helper library, of which the demo uses 496.
+bytes to the helper library, of which the demo uses about 550.
 
-Known limits: the compiler image is 43,638 bytes, 650 short of the `$B200`
+Known limits: the compiler image is 44,246 bytes, 42 short of the `$B200`
 limit `oc` enforces, so there is room for only a few lines of input and little
 for new features without shrinking something else. Two caps bite long before
 that one at run time: the compiler's never-freed string heap takes about a
