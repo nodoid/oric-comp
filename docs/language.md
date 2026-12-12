@@ -169,6 +169,24 @@ byte as a number. `DOKE address,value` writes both bytes, low first, and
 Both switch back to text mode, clear the text screen (forty by twenty-eight
 characters at `$BB80`) and home the cursor.
 
+### INVERSE / LORES / CHAR
+
+```
+INVERSE n
+LORES [n]
+CHAR [x,y,]code
+```
+
+`INVERSE 1` writes every following character with bit 7 set, which the ULA
+shows in inverse video; `INVERSE 0` turns it off again. `CHAR code` prints that
+character at the cursor, and `CHAR x,y,code` prints it at column `x`, row `y`
+first, leaving the cursor just after it.
+
+`LORES n` (0 to 3, 2 when omitted) puts the ULA back into a low-resolution text
+mode by writing `$18 + n` to the mode register at `$BFDF`, which is what the
+interpreter does. Unlike `TEXT` and `CLS` it does not clear or repaint the
+screen, so characters already there stay as they are.
+
 ### INPUT
 
 ```

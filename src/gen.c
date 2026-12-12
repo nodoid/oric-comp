@@ -1649,6 +1649,42 @@ static void statement(Gen *gen, Node *node)
         emit(gen, "jsr rt_fp_to_int");
         emit(gen, "jsr rt_pattern");
         return;
+    case S_LORES:
+        if (node->x) {
+            gen_num(gen, node->x, 0);
+            emit(gen, "jsr rt_fp_to_int");
+            emit(gen, "lda rt_ia");
+        } else {
+            emit(gen, "lda #2");
+        }
+        emit(gen, "jsr rt_lores");
+        return;
+    case S_INVERSE:
+        gen_num(gen, node->x, 0);
+        emit(gen, "jsr rt_fp_to_int");
+        emit(gen, "jsr rt_inverse");
+        return;
+    case S_CHAR:
+        if (node->z) {
+            /* CHAR x,y,code: place the character, leaving the cursor after it. */
+            gen_num(gen, node->z, 0);
+            emit(gen, "jsr rt_fp_to_int");
+            copy_mem(gen, "rt_ia", "rt_scratch", 2);
+            gen_num(gen, node->x, 0);
+            emit(gen, "jsr rt_fp_to_int");
+            copy_mem(gen, "rt_ia", "rt_ai", 2);
+            gen_num(gen, node->y, 0);
+            emit(gen, "jsr rt_fp_to_int");
+            copy_mem(gen, "rt_ia", "rt_ia2", 2);
+            copy_mem(gen, "rt_ai", "rt_ia", 2);
+            emit(gen, "jsr rt_char_pos");
+        } else {
+            gen_num(gen, node->x, 0);
+            emit(gen, "jsr rt_fp_to_int");
+            emit(gen, "lda rt_ia");
+            emit(gen, "jsr rt_putc");
+        }
+        return;
     case S_POKE:
         gen_num(gen, node->x, 0);
         emit(gen, "jsr rt_fp_to_int");

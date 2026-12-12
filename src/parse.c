@@ -584,6 +584,40 @@ static Node *stmt_curmov(void)
     return stmt;
 }
 
+static Node *stmt_lores(void)
+{
+    Node *stmt = node_new(S_LORES, cur_line);
+    cur_pos++;
+    /* LORES [n]: the mode number is optional. */
+    if (peek(0) && (peek(0)->kind == TK_NUM || peek(0)->kind == TK_IDENT ||
+                    (peek(0)->kind == TK_PUNCT &&
+                     strcmp(peek(0)->text, "(") == 0)))
+        stmt->x = parse_expr();
+    return stmt;
+}
+
+static Node *stmt_inverse(void)
+{
+    Node *stmt = node_new(S_INVERSE, cur_line);
+    cur_pos++;
+    stmt->x = parse_expr();
+    return stmt;
+}
+
+static Node *stmt_char(void)
+{
+    Node *stmt = node_new(S_CHAR, cur_line);
+    cur_pos++;
+    stmt->x = parse_expr();
+    if (accept_punct(",")) {          /* CHAR x,y,code */
+        stmt->y = parse_expr();
+        if (!accept_punct(","))
+            fail(cur_line, "CHAR needs a character code after x,y");
+        stmt->z = parse_expr();
+    }
+    return stmt;
+}
+
 static Node *stmt_pattern(void)
 {
     Node *stmt = node_new(S_PATTERN, cur_line);
@@ -750,6 +784,9 @@ static Node *parse_statement(void)
         if (strcmp(word, "CURSET") == 0) return stmt_curset();
         if (strcmp(word, "CURMOV") == 0) return stmt_curmov();
         if (strcmp(word, "PATTERN") == 0) return stmt_pattern();
+        if (strcmp(word, "LORES") == 0) return stmt_lores();
+        if (strcmp(word, "INVERSE") == 0) return stmt_inverse();
+        if (strcmp(word, "CHAR") == 0) return stmt_char();
         if (strcmp(word, "REPEAT") == 0) return stmt_nullary(S_REPEAT);
         if (strcmp(word, "UNTIL") == 0) return stmt_until();
         if (strcmp(word, "DOKE") == 0) return stmt_doke();

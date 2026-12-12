@@ -256,9 +256,13 @@ A parallel table of `(line, address)` pairs is pointed to by
 
 `PRINT` writes characters directly into text memory at
 `$BB80 + row*40 + column`, so no ROM call is needed. `rt_putc` masks the
-character with `$7F`, advances the cursor, wraps at 40 columns, and scrolls
-the screen up (27 rows of 40 bytes moved, last row blanked) at row 28.
-`rt_cls` fills all 1120 characters with spaces.
+character with `$7F`, ORs in `rt_inv` (which `INVERSE` sets to `$80`), advances
+the cursor, wraps at 40 columns, and scrolls the screen up (27 rows of 40 bytes
+moved, last row blanked) at row 28.  `rt_char_pos` is the `CHAR x,y,c` form: it
+checks the coordinates, puts the cursor there and writes one character through
+the same path.  `rt_lores` writes `$18 + n` to the ULA mode register at
+`$BFDF` and clears the graphics cursor, but leaves text memory alone, so the
+screen keeps its contents where `CLS` would have cleared it.
 
 Numbers are formatted by `rt_fmt_num` into a 16-byte buffer: the integer part
 is converted by repeated subtraction of 10000/1000/100/10/1; the fraction is

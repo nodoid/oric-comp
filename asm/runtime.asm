@@ -48,6 +48,7 @@ rt_init:
         sta rt_cursor_y
         sta rt_for_sp
         sta rt_gosub_sp
+        sta rt_inv
         lda #$A5
         sta rt_rnd_seed
         lda #$3C
@@ -97,6 +98,7 @@ rt_putc:
         adc #0
         sta rt_ptr+1
         pla
+        ora rt_inv
         ldy #0
         sta (rt_ptr),y
         inc rt_cursor_x
@@ -2941,6 +2943,54 @@ rt_is_empty:
 rt_msg_redo:
         .byte "?REDO FROM START",0
 
+; rt_inverse: INVERSE n.  The ULA shows a character in inverse video when bit
+; 7 of the character is set, so all that is needed is the bit to OR in when a
+; character is written.
+rt_inverse:
+        lda #0
+        sta rt_inv
+        lda rt_ia
+        ora rt_ia+1
+        beq rt_inverse_done
+        lda #$80
+        sta rt_inv
+rt_inverse_done:
+        rts
+
+; rt_lores: A = the LORES number (0-3).  LORES uses the text screen at $BB80
+; and differs only in how the ULA interprets the attribute bytes, so the mode
+; register is written and the graphics cursor forgotten; the screen is left as
+; it is, unlike TEXT/CLS.
+rt_lores:
+        and #3
+        ora #$18
+        sta $BFDF
+        lda #0
+        sta rt_mode
+        sta rt_gx
+        sta rt_gx+1
+        sta rt_gy
+        sta rt_gy+1
+        rts
+
+; rt_char_pos: write the character in rt_scratch at column rt_ia, row rt_ia2,
+; leaving the cursor after it (CHAR x,y,code).
+rt_char_pos:
+        lda rt_ia
+        cmp #40
+        bcs rt_char_pos_done
+        lda rt_ia2
+        cmp #28
+        bcs rt_char_pos_done
+        lda rt_ia
+        sta rt_cursor_x
+        lda rt_ia2
+        sta rt_cursor_y
+        lda rt_scratch
+        jmp rt_putc
+rt_char_pos_done:
+        rts
+
 ; ---------------------------------------------------------------------------
 ; HIRES graphics
 ;
@@ -3682,6 +3732,7 @@ rt_cerr     .res 2
 rt_cr       .res 2
 rt_ctmp     .res 2
 
+rt_inv       .res 1
 rt_ink       .res 1
 rt_paper     .res 1
 rt_ink_set   .res 1

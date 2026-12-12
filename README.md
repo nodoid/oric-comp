@@ -170,27 +170,35 @@ frame count.
 | stage | ROM BASIC (interpreted) | compiled with `oc` | speed-up |
 | --- | --- | --- | --- |
 | boot (+ typing the program) | 4.1 s | 4.0 s | — |
-| maze drawn (399 cells) | 154.8 s | 14.3 s | 10.8× |
-| planned route, 26 moves | 209.2 s | 22.6 s | **9.3×** |
-| the 25 moves after the first | 49.8 s | 7.7 s | 6.5× |
-| one game tick | 1.99 s | 0.31 s | 6.5× |
+| maze drawn (399 cells) | 154.8 s | 31.7 s | 4.9× |
+| planned route, 26 moves | 209.2 s | 46.2 s | **4.5×** |
+| the 25 moves after the first | 49.8 s | 13.9 s | 3.6× |
+| one game tick | 1.99 s | 0.56 s | 3.6× |
 
-So the compiled game completes the same planned route in **22.6 s where the
-interpreted BASIC takes 209.2 s** — about nine times faster — and a single
-move costs 0.31 s instead of 2 s. The interpreted side is slow enough that the
-route takes over three minutes of Oric time, which is why the same game is not
-playable as plain BASIC.
+So the compiled game completes the same planned route in **46.2 s where the
+interpreted BASIC takes 209.2 s** — about four and a half times faster — and a
+single move costs 0.56 s instead of 2 s. The interpreted side is slow enough
+that the route takes over three minutes of Oric time, which is why the same
+game is not playable as plain BASIC.
+
+The compiled column was re-measured for this commit (1587 frames to the end of
+the maze, 2310 to the end of the route), and it is about twice as slow as the
+first measurement of this unchanged source, which read 14.3 s and 22.6 s and
+was nine times faster than the interpreter. That is the price of the image
+work described below: copy sites and constants now go through `rt_pair_table`,
+five bytes a statement instead of an inline copy loop. The 400 iteration
+`POKE`/add loop shows a smaller dose of the same effect.
 
 The smaller fixed workload used earlier in this README, a 400 iteration
-`POKE`/add loop, measures 245 frames (4.90 s) interpreted and 21 frames
-(0.42 s) compiled in the same emulator: **11.7×**.
+`POKE`/add loop, measures 245 frames (4.90 s) interpreted and 30 frames
+(0.60 s) compiled in the same emulator: **8.2×**.
 
 To reproduce either side, compile the timing build and run it, or type it into
 the ROM and run it:
 
 ```sh
 ./build/oc examples/basic/pacman.bas -o build/pac-route.tap
-oricutron -m atmos -t build/pac-route.tap        # compiled, ~23 s of Oric time
+oricutron -m atmos -t build/pac-route.tap        # compiled, ~46 s of Oric time
 ```
 
 The same file runs unchanged in the Oric's own BASIC: type it in at the `READY`
@@ -203,8 +211,13 @@ emulated machine, so both sides carry the same 20,000 cycles per 50 Hz frame
 and are directly comparable; they are emulated Oric time, not host time (with
 `ORIC_WARP=1` the emulator runs much faster than the real machine). The typing
 overhead for the interpreted runs is removed by subtracting the boot-only run,
-and the "maze drawn" probe (`POKE 48581,1`) confirms each run reached the end
-of the route rather than stopping on an error.
+and the compiled side is stopped by the timing build's own marker: the harness
+hooks print the frame count when `ORIC_MARK=48580,165` sees `POKE 48580,165`,
+which is the line the game reaches when the route is finished.
+
+The interpreted column is the earlier hand-typed ROM BASIC run — driving an
+emulated `READY` prompt needs a keyboard, so it was not re-run; the source it
+ran is the same file that is in the repository.
 
 For a Stratos/Telestrat in Oric mode, use the same tape — the compiler makes no
 ROM calls (only a program that uses one of the four ROM sound effects does) and
@@ -332,7 +345,7 @@ checks that its compiled demo prints `14`, `5`, `1`, `11`, `0`, `1`, `3` and
 
 | Area | Supported |
 | --- | --- |
-| Statements | `PRINT` (`;` `,` `TAB` `SPC`), `LET`, `IF/THEN/ELSE`, `GOTO`, `GOSUB`, `RETURN`, `ON ... GOTO`, `ON ... GOSUB`, `FOR/NEXT/STEP`, `REPEAT/UNTIL`, `DIM`, `DATA`, `READ`, `RESTORE [line]`, `DEF FN`, `POKE`, `DOKE`, `CLS`/`TEXT`, `REM`, `END`/`STOP`, `INK`, `PAPER`, `FILL [pattern]`, `CALL`, `WAIT`, `RUN`, `NEW`, `LIST`, `CONT` |
+| Statements | `PRINT` (`;` `,` `TAB` `SPC`), `LET`, `IF/THEN/ELSE`, `GOTO`, `GOSUB`, `RETURN`, `ON ... GOTO`, `ON ... GOSUB`, `FOR/NEXT/STEP`, `REPEAT/UNTIL`, `DIM`, `DATA`, `READ`, `RESTORE [line]`, `DEF FN`, `POKE`, `DOKE`, `CLS`/`TEXT`, `REM`, `END`/`STOP`, `INK`, `PAPER`, `FILL [pattern]`, `INVERSE`, `LORES`, `CHAR [x,y,]code`, `CALL`, `WAIT`, `RUN`, `NEW`, `LIST`, `CONT` |
 | Input | `INPUT` (with an optional prompt), `GET`, `KEY$` (non blocking key read) |
 | Graphics | `HIRES`, `PLOT`, `DRAW`, `CIRCLE`, `CURSET`, `CURMOV`, `PATTERN`, `INK`, `PAPER`, `FILL`, `POINT(x,y)` on the 240×200 Oric HIRES screen |
 | Sound | `SOUND channel,period,duration` and `PLAY "music"` on the AY-3-8912, plus the ROM effects `ZAP`, `PING`, `SHOOT` and `EXPLODE`, which play to the end before the next statement |
@@ -455,7 +468,9 @@ text, which covers `INK`, `POINT`, `FILL`, `DEEK`/`DOKE`, `HEX$`,
 `LIST`/`CONT`, `RUN` and `NEW`;
 * `tests/graphics.bas` must leave the bitmap bytes that `PATTERN`, `FILL`,
   `CURSET`, `CURMOV`, `CIRCLE` and `DRAW` should have written, read back from
-  a snapshot of `$A000`;
+  a snapshot of `$A000`, and `tests/text.bas` must have put bit 7 on its
+  `INVERSE` text, its `CHAR` character at row 2 column 39, and `$19` in the
+  ULA mode register;
 * `tests/heap.bas` must print `HEAPOK` at the default ceiling, and
   `tests/heaptiny.bas`, compiled with `--heap 0x10`, must stop with the `?OS
   ERROR` heap check instead;

@@ -172,6 +172,22 @@ else
         fail "graphics: no bitmap snapshot"
     fi
 
+    # text.bas: INVERSE 1 puts bit 7 on every character written, CHAR x,y,c
+    # places one at an absolute position, and LORES 1 selects ULA mode $19.
+    ( cd "${EMU_DIR:-.}" && SDL_AUDIODRIVER=dummy ORIC_WARP=1 ORIC_DUMP=80 \
+        ORIC_PEEK="49119,1" ORIC_SNAP="48000,280,$tmp/text.bin" ORIC_EXIT=1 \
+        ORIC_RUN="$tmp/text.tap" \
+        perl -e 'alarm 120; exec @ARGV' "$EMU" -m atmos -R soft ) > "$tmp/text.out" 2>/dev/null
+    if [ -f "$tmp/text.bin" ]; then
+        byte=$(od -An -tx1 -j0 -N1 "$tmp/text.bin" | tr -d ' ')
+        [ "$byte" = "c9" ] || fail "text: INVERSE left '$byte', expected c9"
+        byte=$(od -An -tx1 -j119 -N1 "$tmp/text.bin" | tr -d ' ')
+        [ "$byte" = "41" ] || fail "text: CHAR 39,2,65 wrote '$byte', expected 41"
+    else
+        fail "text: no text screen snapshot"
+    fi
+    grep -q "BFDF: 19" "$tmp/text.out" || fail "text: LORES 1 did not select ULA mode 19"
+
     # Pac-Man: the maze is blue above the middle and green below it, so check
     # the attribute byte of two rows of the bitmap.
     ( cd "${EMU_DIR:-.}" && SDL_AUDIODRIVER=dummy ORIC_WARP=1 ORIC_DUMP=1000 \
