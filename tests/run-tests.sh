@@ -35,8 +35,8 @@ done
 for f in examples/*.bas tests/*.bas oric/*.bas; do
     name=$(basename "$f" .bas)
     heap=""
-    # oc1 puts its generated code at $B780, so its heap must stop below that.
-    [ "$name" = oc1 ] && heap="--heap 0xB7"
+    # oc1 puts its generated code at $B580, so its heap must stop below that.
+    [ "$name" = oc1 ] && heap="--heap 0xB5"
     if "$OC" "$f" -o "$tmp/$name.tap" $heap > "$tmp/$name.log" 2>&1; then
         [ -s "$tmp/$name.tap" ] || fail "$name produced an empty tape"
     else
@@ -135,21 +135,27 @@ else
     # now that payload copies go through rt_copy2/rt_copy4.
     run_screen oric/oc1.bas 450 "1451110135"
 
-    # The demo's last line, 70 PING:SHOOT:ZAP:EXPLODE, prints nothing, so read
+    # The demo's second line, 70 PING:SHOOT:ZAP:EXPLODE, prints nothing, so read
     # back the code oc1 generated for it: the four ROM JSRs, in source order,
-    # back to back at $B780.
-    ( cd "${EMU_DIR:-.}" && SDL_AUDIODRIVER=dummy ORIC_WARP=1 ORIC_DUMP=480 \
-        ORIC_SNAP="46976,678,$tmp/oc1code.bin" ORIC_EXIT=1 \
+    # back to back at $B580.  The same snapshot covers the bitmap, where the
+    # demo's first line leaves three pixels: PLOT 10,10 at row 10 byte 1,
+    # CURSET 30,20 + CURMOV 5,0 + PLOT at row 20 byte 5 (x=35, mask $01).
+    ( cd "${EMU_DIR:-.}" && SDL_AUDIODRIVER=dummy ORIC_WARP=1 ORIC_DUMP=600 \
+        ORIC_SNAP="40960,7900,$tmp/oc1mem.bin" ORIC_EXIT=1 \
         ORIC_RUN="$tmp/oc1.tap" \
         perl -e 'alarm 120; exec @ARGV' "$EMU" -m atmos -R soft ) > /dev/null 2>&1
-    if [ -f "$tmp/oc1code.bin" ]; then
-        codes=$(od -An -tx1 "$tmp/oc1code.bin" | tr -d ' \n')
+    if [ -f "$tmp/oc1mem.bin" ]; then
+        codes=$(od -An -tx1 -j5504 -N960 "$tmp/oc1mem.bin" | tr -d ' \n')
         case $codes in
             *209ffa20b5fa20e1fa20cbfa*) ;;
             *) fail "oc1: the demo's effect line is not the four ROM JSRs" ;;
         esac
+        byte=$(od -An -tx1 -j401 -N1 "$tmp/oc1mem.bin" | tr -d ' ')
+        [ "$byte" = "42" ] || fail "oc1: PLOT 10,10 left '$byte', expected 42"
+        byte=$(od -An -tx1 -j805 -N1 "$tmp/oc1mem.bin" | tr -d ' ')
+        [ "$byte" = "41" ] || fail "oc1: CURSET/CURMOV/PLOT left '$byte', expected 41"
     else
-        fail "oc1: no code snapshot"
+        fail "oc1: no memory snapshot"
     fi
 
     # graphics.bas: PATTERN 0 blanks the bitmap to $40, CURSET plots one pixel

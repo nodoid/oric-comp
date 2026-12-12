@@ -68,8 +68,9 @@ emulator:
 
 # Assemble asm/mini.asm and print it as BASIC DATA lines (for oric/oc1.bas).
 mini: $(BUILD)/asmdump
-	$(BUILD)/asmdump asm/mini.asm 47654 mini_cls mini_newline mini_putc \
-	  mini_print_str mini_print_num mini_div mini_mod mini_mul
+	$(BUILD)/asmdump asm/mini.asm 47424 mini_cls mini_newline mini_putc \
+	  mini_print_str mini_print_num mini_div mini_hires mini_text \
+	  mini_curset mini_curmov mini_plot mini_plot_here
 
 $(BUILD)/asmdump: tools/asmdump.c $(BUILD)/asm.o $(BUILD)/lex.o | $(BUILD)
 	$(CC) $(CFLAGS) -o $@ tools/asmdump.c $(BUILD)/asm.o $(BUILD)/lex.o $(LDLIBS)

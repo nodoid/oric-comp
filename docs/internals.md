@@ -62,7 +62,7 @@ high byte of the first address the heap must not reach, before calling
 The compiler emits `$A0` for a program that uses `HIRES` (so the bitmap at
 `$A000` is safe) and `$BB` otherwise (so text programs get everything up to
 the screen at `$BB80`); `--heap HH` overrides both, which is what lets `oc1`
-reserve `$B700`-$BB00 for the code it generates while it runs. `rt_heap_max`
+reserve `$B500`-$BF40 for the code it generates while it runs. `rt_heap_max`
 is only the default high byte quoted in the runtime's own tables.
 
 Other memory used at run time:
@@ -310,7 +310,7 @@ just built:
    programs are booted there and their output is checked: `hello.bas`,
    `arrays.bas` and `tests/features.bas` for their text, `oric/oc1.bas` for the
    lines its on-Oric compilation produces and for the four ROM `JSR`s its
-   effect line compiles to (read back with a memory snapshot of `$B780`), and
+   effect line compiles to (read back with a memory snapshot of `$B580`), and
    `examples/pacman.bas` for the attribute bytes of two maze rows (blue above
    the middle, green below).
    Without that build the step is skipped and says so, so the suite still runs
@@ -363,13 +363,13 @@ the source lines:
    operand into the temp slot and branches before the accumulator is cleared
    (clearing it used to wipe the flags), and `=`/`<>` OR both halves of the
    result, because the zero flag only saw the high byte.  A variable read
-   emits `LDA` of `$B700+2*VI` and of the byte after it, so its scratch word
+   emits `LDA` of `$B500+2*VI` and of the byte after it, so its scratch word
    must be stepped on to `VA+1` between the two;
 4. **close** the code with an `RTS`, so a program without an `END` returns
    instead of running into the RAM above it, and **run** it with `CALL 46976`.
 
 `FOR` keeps the limit, the address of the body and the step in a six-byte
-entry at `$B740`.  The step is compiled like any other operand and stored in
+entry at `$B520`.  The step is compiled like any other operand and stored in
 the entry at run time, except for a bare `FOR`, whose step of 1 is poked at
 compile time.  `NEXT` adds the step to the variable, subtracts the limit, and
 leaves the loop when the difference is zero or its sign differs from the
@@ -378,20 +378,28 @@ an absolute `JMP` patched from that entry.  Because the sign of the step is
 what decides, `STEP S` counts up or down with whatever `S` holds.
 
 The generated code calls the helper library in `asm/mini.asm` (`make mini`),
-which provides CLS, character output, decimal printing, multiply, divide and
-modulo.  Variables live at `$B700`, loop limits at `$B740`, the operand stack
-at `$B760`, the generated code at `$B780` and its strings below the helper
-library, growing down towards the code.
+which provides CLS, character output, decimal printing, multiply, divide,
+modulo and the graphics routines.  Variables live at `$B500`, loop limits at
+`$B520`, the operand stack at `$B540`, the generated code at `$B580` and its
+strings below the helper library, growing down towards the code.
 
 ### Why it cannot compile itself yet
 
-The on-Oric compiler keeps its generated code at `$B780` and pokes the helper
-library at `$BA26`, so it is built with `--heap 0xB7`; `asm/mini.asm` must be
-assembled for base `$BA26` (that is what `make mini` does) because its internal
+The on-Oric compiler keeps its generated code at `$B580` and pokes the helper
+library at `$B940`, so it is built with `--heap 0xB5`; `asm/mini.asm` must be
+assembled for base `$B940` (that is what `make mini` does) because its internal
 `JSR`s are absolute.  The library is top-aligned against the trampoline at
 `$BB70`, so every byte it saves becomes code space: clearing the screen a page
 at a time and multiplying the cursor row by five before shifting it to 40
-brought it from 368 bytes to 330, and the code area from 640 to 678 bytes.
+brought it from 368 bytes to 330, and with HIRES, TEXT, PLOT, CURSET and
+CURMOV added it is 560 bytes, which leaves 960 bytes of code area.
+
+The graphics routines live *inside* the HIRES bitmap, as the generated code
+does, so `HIRES` clears only the canvas it can safely use: `$A000` to `$B53F`,
+the top 136 rows, leaving the rest of the bitmap to the program and its
+library.  `PLOT` rejects a row of 136 or more for the same reason.  Putting
+the program above `$A000` would need the compiler's own string heap to shrink
+below about 4 KB, which is what limits how large a program it can compile.
 
 At 29 KB the runtime's string heap (it grows upwards from the end of the program
 and is never freed) is no longer the wall: it has about 15 KB free, many times
@@ -415,16 +423,18 @@ what made the game about a third faster again with a slightly smaller image.
 
 What limits a program now is size, not strings: `oc1` compiles at most 100 lines
 (`DIM S$(100)`, and a 101st stops with `?BS`; the `LN`/`AD` tables cost ten
-bytes of image per line, which is why the image is 32,216 bytes), and the
+bytes of image per line, which is why the image is 34,958 bytes), and the
 generated code starts at
-`$B780` and must stop before the helper library at `$BA26`, which leaves 678
-bytes, of which the demo uses about 600.  String literals used to have their own
+`$B580` and must stop before the helper library at `$B940`, which leaves 960
+bytes, of which the demo uses 724.  String literals used to have their own
 fixed area at `$B900`, so a program with strings silently lost the top of the
 code area; they are now written downwards from the library base instead, which
-lets code and strings share the whole 678 bytes.  Both the byte emitters
+lets code and strings share the whole 960 bytes.  Both the byte emitters
 (`?CODE SPACE`) and the string allocator refuse to cross the boundary, so an
 oversized program stops with the message instead of quietly corrupting itself.
-23 lines of two `PRINT 1`s fit; a 24th line stops with `?CODE SPACE`.  Two changes are needed before it can compile itself:
+100 lines of `PRINT 1` now fit, so the `DIM S$(100)` line limit comes first;
+one more statement per line and `?CODE SPACE` returns.  Two changes are needed
+before it can compile itself:
 
 * parse character codes from a numeric array instead of `MID$` substrings, so
   the compiler allocates no strings;
