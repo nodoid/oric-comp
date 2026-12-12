@@ -297,6 +297,30 @@ waits out the duration, then sets the channel volume to zero. `PLAY` must be
 given a string literal (not a variable), and the interpreter's tempo `T`,
 volume `V`, tie `&` and envelope `@` commands are not implemented.
 
+### ZAP / PING / SHOOT / EXPLODE
+
+```
+ZAP
+PING
+SHOOT
+EXPLODE
+```
+
+The Oric's four predefined sound effects, taken with no arguments. Each one
+compiles to a `JSR` into the ROM at the address the interpreter uses
+(`ZAP` $FAE1, `PING` $FA9F, `SHOOT` $FAB5, `EXPLODE` $FACB): the ROM writes the
+AY registers and returns. Only the ROM's `$14`/`$15` scratch is borrowed, and
+the ROM routine saves the interrupt state, so calling them with interrupts off
+is safe.
+
+The runtime then waits for the sound -- about a fifth of a second for `PING`
+and `SHOOT`, a little longer for `EXPLODE` -- and mutes the channels before
+the next statement runs, which is the job the manuals do by hand with `WAIT 5`
+to `WAIT 8`. The effects are therefore blocking, like `SOUND`: `PING:SHOOT`
+plays both sounds rather than cutting the first one off, and no `WAIT` is
+needed between them. `ZAP` already blocks inside the ROM while it sweeps its
+tone, so it only waits for a couple of ticks afterwards.
+
 ### CALL / WAIT
 
 ```
@@ -405,6 +429,8 @@ stop:
 * `INPUT` reads one variable per line rather than accepting a comma separated list;
 * cassette/disk commands and `TRON`/`TROFF` are compile errors, and `FILL`
   takes no arguments; `LIST` and `CONT` do nothing;
+* `ZAP`, `PING`, `SHOOT` and `EXPLODE` call the BASIC ROM rather than a runtime
+  routine, so they need the Oric-1/Atmos ROM to be present;
 * `SOUND` and `PLAY` block until the note finishes and `PLAY` only accepts a
   literal string; tempo, volume and envelope commands are not implemented;
 * a bitmap row is drawn in one colour (the Oric's single attribute byte), and

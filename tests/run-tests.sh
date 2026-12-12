@@ -22,7 +22,7 @@ status=0
 fail() { echo "FAIL: $*"; status=1; }
 
 # --- unsupported statements are rejected ------------------------------------
-for kw in LOAD SAVE CLOAD CSAVE TRON TROFF SHOOT ZAP; do
+for kw in LOAD SAVE CLOAD CSAVE TRON TROFF; do
     printf '10 %s\n' "$kw" > "$tmp/k.bas"
     if "$OC" "$tmp/k.bas" -o "$tmp/k.tap" > "$tmp/k.log" 2>&1; then
         fail "$kw was accepted"
@@ -105,7 +105,7 @@ else
     run_screen tests/features.bas 900 \
         "INK=5/PT=1/0/1" "PI=3.1415/SIN=0/COS=1" "ATN=.7854/EXP=2/LOG=.6931" \
         "TAN=0/TRUE=1/FALSE=0" "CALL=OK" "WAIT=OK" "FRE=1/POS=1" \
-        "LIST/CONT=OK" "RUN=OK"
+        "LIST/CONT=OK" "FX=OK" "RUN=OK"
     # The heap ceiling is per program: the default works, a deliberately tiny
     # one must fail with the runtime error.
     "$OC" tests/heap.bas -o "$tmp/heap.tap" > /dev/null 2>&1
@@ -117,9 +117,26 @@ else
     # 2<3;7=7, 4>9, FOR I=1 TO 5 STEP 2:PRINT I:NEXT I) and the generated
     # program prints 14, 5, 1, 11, 0, 1, 3 and 5, one per line -- the 11 and
     # the 1 3 5 also cover `;`, `:` and a stepped loop.
-    # The frame budget is generous: oc1 compiles the demo in about 360 frames
+    # The frame budget is generous: oc1 compiles the demo in about 420 frames
     # now that payload copies go through rt_copy2/rt_copy4.
     run_screen oric/oc1.bas 450 "1451110135"
+
+    # The demo's last line, 70 PING:SHOOT:ZAP:EXPLODE, prints nothing, so read
+    # back the code oc1 generated for it: the four ROM JSRs, in source order,
+    # back to back at $B780.
+    ( cd "${EMU_DIR:-.}" && SDL_AUDIODRIVER=dummy ORIC_WARP=1 ORIC_DUMP=480 \
+        ORIC_SNAP="46976,678,$tmp/oc1code.bin" ORIC_EXIT=1 \
+        ORIC_RUN="$tmp/oc1.tap" \
+        perl -e 'alarm 120; exec @ARGV' "$EMU" -m atmos -R soft ) > /dev/null 2>&1
+    if [ -f "$tmp/oc1code.bin" ]; then
+        codes=$(od -An -tx1 "$tmp/oc1code.bin" | tr -d ' \n')
+        case $codes in
+            *209ffa20b5fa20e1fa20cbfa*) ;;
+            *) fail "oc1: the demo's effect line is not the four ROM JSRs" ;;
+        esac
+    else
+        fail "oc1: no code snapshot"
+    fi
 
     # Pac-Man: the maze is blue above the middle and green below it, so check
     # the attribute byte of two rows of the bitmap.

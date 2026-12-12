@@ -2469,6 +2469,43 @@ rt_snd_wait_low:
 rt_snd_wait_done:
         rts
 
+; rt_fx_zap .. rt_fx_explode: the ROM's four predefined sounds.  The ROM
+; entry points program the AY registers and return, so one JSR starts the
+; effect; the runtime then waits out its decay and mutes the channels, so a
+; second effect statement does not cut the first one off.  $FA86 (shared by
+; all four) only borrows $14/$15, which the runtime leaves alone.  The tick
+; counts stand in for the manual's "WAIT 5" to "WAIT 8".
+rt_fx_zap:
+        jsr $FAE1
+        ldx #2
+        bne rt_fx_after
+rt_fx_ping:
+        jsr $FA9F
+        ldx #6
+        bne rt_fx_after
+rt_fx_shoot:
+        jsr $FAB5
+        ldx #6
+        bne rt_fx_after
+rt_fx_explode:
+        jsr $FACB
+        ldx #8
+rt_fx_after:
+        stx rt_snd_dur
+        lda #0
+        sta rt_snd_dur+1
+        jsr rt_snd_wait
+        ldx #8
+rt_fx_mute:
+        txa
+        jsr rt_psg_select
+        lda #0
+        jsr rt_psg_write
+        inx
+        cpx #11
+        bne rt_fx_mute
+        rts
+
 ; ---------------------------------------------------------------------------
 ; Keyboard
 ;

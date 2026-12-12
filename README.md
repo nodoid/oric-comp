@@ -205,7 +205,8 @@ and the "maze drawn" probe (`POKE 48581,1`) confirms each run reached the end
 of the route rather than stopping on an error.
 
 For a Stratos/Telestrat in Oric mode, use the same tape — the compiler makes no
-ROM calls and does not depend on the machine's disk or banked systems.
+ROM calls (only a program that uses one of the four ROM sound effects does) and
+does not depend on the machine's disk or banked systems.
 
 ## Compiling on the Oric itself
 
@@ -215,10 +216,13 @@ compiles another (small) BASIC program into machine code in RAM and runs it
 with `CALL`. It handles `LET` and arithmetic expressions, `PRINT` of strings
 and numbers (with `;` between items), `:` statement separators, `IF/THEN`,
 `GOTO`, `GOSUB`/`RETURN`, `FOR`/`NEXT`/`STEP`, `POKE`,
-`PEEK`, `CALL`, `CLS`, `END` and `REM`, with a shunting-yard expression
+`PEEK`, `CALL`, `CLS`, `END`, `REM` and the ROM sound effects `ZAP`, `PING`,
+`SHOOT` and `EXPLODE`, with a shunting-yard expression
 compiler and a patch list for forward references. The code it produces calls
 the small helper library in [`asm/mini.asm`](asm/mini.asm) (assembled and
-poked in at `$BA26`), so `make mini` must have been run once.
+poked in at `$BA26`), so `make mini` must have been run once.  The four ROM
+effects are emitted as plain `JSR`s, without the wait wrapper `oc` adds, so a
+program it compiles plays them straight after each other.
 
 ```sh
 make mini                                         # the helper library
@@ -239,11 +243,13 @@ running on into the RAM above the code.
 
 ### Status: it runs
 
-`oc1` compiles its built-in demo (six lines of BASIC held in `DATA`), emits
+`oc1` compiles its built-in demo (seven lines of BASIC held in `DATA`), emits
 them at `$B780` and `CALL`s them, and the generated program prints `14`, `5`,
 `1`, `11`, `0`, `1`, `3` and `5` on separate rows: `2+3*4`, `10-3-2`,
 `7/2 MOD 2`, `2<3;7=7` (two values on one row), `4>9` and
-`FOR I=1 TO 5 STEP 2:PRINT I:NEXT I` (a stepped loop on one line). Getting
+`FOR I=1 TO 5 STEP 2:PRINT I:NEXT I` (a stepped loop on one line).  The last
+line, `70 PING:SHOOT:ZAP:EXPLODE`, prints nothing: it compiles to the four
+`JSR`s into the ROM's sound routines. Getting
 there needed the temp stack at `$B700` to use
 absolute addressing (`AD`/`8D`, not the zero-page `A5`/`85`), `CALL` to jump to
 the trampoline at `$BB70` (`$B970` was a typo), the closing `RTS` to be the byte
@@ -290,22 +296,22 @@ destination address pairs -- and call `rt_copy2` or `rt_copy4`, five bytes a
 site. Constants take the same route: whole numbers load through `rt_fp_zero`
 and `rt_fp_one`, everything else is a four-byte table entry fetched by
 `rt_const_ra`, so a literal costs five bytes instead of up to twenty. Together
-that took the image from 42,015 to 29,863 bytes. It costs a little speed: the
+that took the image from 42,015 to 29,880 bytes. It costs a little speed: the
 demo compiles in about 350 frames where it used to take 300, which is why the
 test run gives it 450.
 
-Known limits: the compiler image is 29,863 bytes, 14,425 short of the 44,288-byte
-limit `oc` enforces. Two caps still bite at run time: at most 35 source lines
-(`DIM S$(35)`, and a 36th stops with `?BS`), the generated code must stop short
-of the helper library at `$BA26`, which leaves 678 bytes for it, shared with the
-program's own string literals because those are stored downwards from the same
-address (23 lines of two `PRINT`s fit, the demo uses about 585 bytes, and
-anything larger stops with `?CODE SPACE` rather than running into the library),
-and nothing else: `LEN` counts in 16 bits and
-`MID$`, `LEFT$` and `RIGHT$` measure their argument the same way, so a source
-line is limited only by code space (a single 327-character line compiles).  The
-compiler's never-freed string heap has about 15 KB free, many times what a line
-needs.  `PRINT` always ends
+Known limits: the compiler image is 32,057 bytes, 12,231 short of the 44,288-byte
+limit `oc` enforces; the line table and the effect statements are what grew it
+from the 29,880 above. Two
+caps still bite at run time: at most 100 source lines (`DIM S$(100)`, and a
+101st stops with `?BS`), and the 678 bytes between `$B780` and the helper
+library at `$BA26`, which the generated code shares with the program's string
+literals (those are stored downwards from the same address): 23 lines of two
+`PRINT`s fit, the demo uses about 585 bytes, and anything larger stops with
+`?CODE SPACE` rather than running into the library.  Source lines themselves are
+no longer capped -- `LEN` counts in 16 bits and `MID$`, `LEFT$` and `RIGHT$`
+measure their argument the same way, so a single 327-character line compiles --
+and the never-freed string heap has about 15 KB free.  `PRINT` always ends
 with a newline -- a trailing `;` does not suppress it. Self-compilation is
 still out of reach. That needs two changes:
 
@@ -326,7 +332,7 @@ checks that its compiled demo prints `14`, `5`, `1`, `11`, `0`, `1`, `3` and
 | Statements | `PRINT` (`;` `,` `TAB` `SPC`), `LET`, `IF/THEN/ELSE`, `GOTO`, `GOSUB`, `RETURN`, `ON ... GOTO`, `ON ... GOSUB`, `FOR/NEXT/STEP`, `DIM`, `DATA`, `READ`, `RESTORE [line]`, `DEF FN`, `POKE`, `CLS`/`TEXT`, `REM`, `END`/`STOP`, `INK`, `PAPER`, `FILL`, `CALL`, `WAIT`, `RUN`, `NEW`, `LIST`, `CONT` |
 | Input | `INPUT` (with an optional prompt), `GET`, `KEY$` (non blocking key read) |
 | Graphics | `HIRES`, `PLOT`, `DRAW`, `CIRCLE`, `INK`, `PAPER`, `FILL`, `POINT(x,y)` on the 240×200 Oric HIRES screen |
-| Sound | `SOUND channel,period,duration` and `PLAY "music"` on the AY-3-8912 |
+| Sound | `SOUND channel,period,duration` and `PLAY "music"` on the AY-3-8912, plus the ROM effects `ZAP`, `PING`, `SHOOT` and `EXPLODE`, which play to the end before the next statement |
 | Numbers | signed 16.16 fixed point, 32 bit arithmetic: `+ - * / ^ MOD`, comparisons, bitwise `AND`/`OR`/`NOT` |
 | Strings | literals, `+` concatenation, comparisons, `LEN`, `ASC`, `VAL`, `CHR$`, `STR$`, `LEFT$`, `MID$`, `RIGHT$`, `SCRN$(x,y)` |
 | Numeric functions | `ABS`, `SGN`, `INT`, `SQR`, `RND`, `PEEK`, `POS`, `FRE`, `SIN`, `COS`, `TAN`, `ATN`, `EXP`, `LOG` |
@@ -347,10 +353,12 @@ runtime work is in [docs/internals.md](docs/internals.md).
 
 ### Not supported
 
-`LOAD`/`SAVE`, `CLOAD`/`CSAVE`, `TRON`/`TROFF` and `SHOOT`/`ZAP` are rejected
-at compile time with a clear error naming the command. A compiled program has
-no BASIC text to save and no variables to trace, `SHOOT`/`ZAP` are ROM sound
-effects, and SOUND/PLAY are the way to make noise.
+`LOAD`/`SAVE`, `CLOAD`/`CSAVE` and `TRON`/`TROFF` are rejected at compile time
+with a clear error naming the command: a compiled program has no BASIC text to
+save and no variables to trace. The four predefined sounds are supported:
+`ZAP`, `PING`, `SHOOT` and `EXPLODE` compile to a `JSR` into the BASIC ROM plus
+a short runtime wait, so each sound is heard before the next statement cuts it
+off, but they do need the Oric-1/Atmos ROM present.
 
 Some of the statements that are supported are simpler than the interpreter's,
 because the program is compiled rather than interpreted:
@@ -443,9 +451,11 @@ text, which covers `INK`, `POINT`, `FILL`, the maths functions, `CALL`, `WAIT`,
 * `tests/heap.bas` must print `HEAPOK` at the default ceiling, and
   `tests/heaptiny.bas`, compiled with `--heap 0x10`, must stop with the `?OS
   ERROR` heap check instead;
-* `oric/oc1.bas` must compile its built-in demo and print `14511106123` on
-  the screen, i.e. the nine results `14`, `5`, `1`, `11`, `0`, `6`, `1`, `2`
-  and `3` on separate rows -- the last three come from a `FOR` loop;
+* `oric/oc1.bas` must compile its built-in demo and print `1451110135` on the
+  screen, i.e. `14`, `5`, `1`, `11`, `0`, `1`, `3` and `5` on separate rows
+  (the last three come from a `FOR` loop), and the code it generates at
+  `$B780` for the demo's `PING:SHOOT:ZAP:EXPLODE` line must hold the four
+  `JSR`s into the ROM, checked by a memory snapshot;
 * `examples/pacman.bas` must have a blue maze row above the middle of the
   screen and a green one below it, checked by reading the bitmap attributes.
 

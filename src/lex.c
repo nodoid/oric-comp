@@ -151,7 +151,8 @@ static const char *const STATEMENT_KEYWORDS[] = {
     "END", "STOP", "CLS", "TEXT", "POKE", "DEF", "FN", "CALL", "WAIT",
     "INPUT", "HIRES", "PLOT", "DRAW", "CIRCLE", "SOUND", "PLAY", "INK",
     "PAPER", "LOAD", "SAVE", "CLOAD", "CSAVE", "NEW", "RUN", "LIST",
-    "GET", "CONT", "TRON", "TROFF", "SHOOT", "ZAP", "FILL",
+    "GET", "CONT", "TRON", "TROFF", "SHOOT", "ZAP", "PING", "EXPLODE",
+    "FILL",
     NULL
 };
 

@@ -180,6 +180,19 @@ about 3000 iterations per tick, roughly a fiftieth of a second at 1 MHz, and
 the compiler emits one `rt_sound` call per note for `PLAY` after converting
 the note names to periods in Python.
 
+The four predefined effects are the exception to the ROM-free rule: `ZAP`,
+`PING`, `SHOOT` and `EXPLODE` are the ROM's own routines, at `$FAE1`, `$FA9F`,
+`$FAB5` and `$FACB`.  `$FA86` copies fourteen bytes into AY registers 0-13 and
+returns, using only `$14`/`$15` as a pointer, and `$F590` pulses the VIA and
+restores the interrupt state with `PHP`/`PLP`, so the calls are safe with
+interrupts off.  The compiler calls one wrapper per effect (`rt_fx_zap` ..
+`rt_fx_explode`), which calls the ROM entry, waits two to eight ticks through
+`rt_snd_wait` and then zeroes the three channel volumes.  Without that wait the
+ROM's hardware envelope would keep sounding into the next statement and a
+repeated effect would cut the previous one off; with it, `PING:SHOOT` plays
+both.  `ZAP` runs a delay loop of its own inside the ROM, which is why its
+wrapper waits for two ticks only.
+
 ## Graphics
 
 HIRES pixels live at `$A000 + y*40 + x/6`. Within a byte the six pixels are
@@ -262,9 +275,10 @@ data                        end - start + 1 bytes
 
 The autorun byte is what makes `CLOADM""` jump to `$0500` after loading; the
 same convention is used by OSDK and by cc65's `__AUTORUN__=$C7`. The code does
-not call the ROM, does not need the BASIC program area, and uses only RAM from
-`$0500` upwards, so the same image works on an Oric-1 48K, an Atmos, and a
-Stratos/Telestrat running Oric software.
+not need the BASIC program area and uses only RAM from `$0500` upwards, so the
+same image works on an Oric-1 48K, an Atmos, and a Stratos/Telestrat running
+Oric software.  It calls the ROM only for `ZAP`, `PING`, `SHOOT` and
+`EXPLODE`, which are ROM routines by definition.
 
 ## Tests
 
@@ -272,17 +286,19 @@ Stratos/Telestrat running Oric software.
 just built:
 
 1. each statement that is deliberately unsupported (`LOAD`, `SAVE`, `CLOAD`,
-   `CSAVE`, `TRON`, `TROFF`, `SHOOT`, `ZAP`) must fail with the message that
-   names it, and a generated program that would grow a HIRES image past
-   `$A000` must be refused;
+   `CSAVE`, `TRON`, `TROFF`) must fail with the message that names it, and a
+   generated program that would grow a HIRES image past `$A000` must be
+   refused;
 2. every program in `examples/` and `tests/` must compile to a non-empty tape,
    which exercises the lexer, parser, code generator, assembler and tape
    writer on real sources, including the large Pac-Man program;
 3. if `vendor/oricutron/oricutron` exists (built by `make emulator`), the
    programs are booted there and their output is checked: `hello.bas`,
    `arrays.bas` and `tests/features.bas` for their text, `oric/oc1.bas` for the
-   lines its on-Oric compilation produces, and `examples/pacman.bas` for the
-   attribute bytes of two maze rows (blue above the middle, green below).
+   lines its on-Oric compilation produces and for the four ROM `JSR`s its
+   effect line compiles to (read back with a memory snapshot of `$B780`), and
+   `examples/pacman.bas` for the attribute bytes of two maze rows (blue above
+   the middle, green below).
    Without that build the step is skipped and says so, so the suite still runs
    on a machine with no emulator.
 
@@ -372,8 +388,10 @@ copy loop, and constants take the same route through `rt_fp_zero`, `rt_fp_one`
 and `rt_const_ra`, with `rt_pair_table` holding both address pairs and four-byte
 values, deduplicated per program by `gen.c`.
 
-What limits a program now is size, not strings: `oc1` compiles at most 35 lines
-(`DIM S$(35)`, and a 36th stops with `?BS`), and the generated code starts at
+What limits a program now is size, not strings: `oc1` compiles at most 100 lines
+(`DIM S$(100)`, and a 101st stops with `?BS`; the `LN`/`AD` tables cost ten
+bytes of image per line, which is why the image is 32,057 bytes), and the
+generated code starts at
 `$B780` and must stop before the helper library at `$BA26`, which leaves 678
 bytes, of which the demo uses about 585.  String literals used to have their own
 fixed area at `$B900`, so a program with strings silently lost the top of the
@@ -421,6 +439,8 @@ needed.
 * `GOTO` into a loop body bypasses the `FOR` record, and leaving a subroutine
   with `GOTO` leaks its return address. Both are classic compiled-BASIC
   limitations and are documented rather than hidden.
-* Cassette/disk commands, `TRON`/`TROFF` and `SHOOT`/`ZAP` are rejected at
-  compile time; `LIST` and `CONT` compile to nothing and `FILL` takes no
-  arguments.
+* Cassette/disk commands and `TRON`/`TROFF` are rejected at compile time;
+  `LIST` and `CONT` compile to nothing and `FILL` takes no arguments.
+* The ROM sound effects assume an Oric-1/Atmos BASIC ROM at the usual
+  addresses, and their audio stops when the program overwrites the AY
+  registers itself.

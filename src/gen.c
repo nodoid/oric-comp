@@ -1556,6 +1556,23 @@ static void statement(Gen *gen, Node *node)
     case S_PLAY:
         do_play(gen, node);
         return;
+    /* The four predefined effects are the ROM's own routines: they program
+       the AY registers and return, so no interrupts are needed.  The runtime
+       wrapper calls the ROM entry, then waits out the decay and mutes the
+       channels, so PING:SHOOT plays both sounds instead of cutting the first
+       one off.  $FA86 (shared by all four) only borrows $14/$15. */
+    case S_ZAP:
+        emit(gen, "jsr rt_fx_zap");
+        return;
+    case S_PING:
+        emit(gen, "jsr rt_fx_ping");
+        return;
+    case S_SHOOT:
+        emit(gen, "jsr rt_fx_shoot");
+        return;
+    case S_EXPLODE:
+        emit(gen, "jsr rt_fx_explode");
+        return;
     case S_PLOT:
         gen_plot_args(gen, node->x, node->y);
         emit(gen, "jsr rt_plot");

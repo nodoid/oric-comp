@@ -686,6 +686,10 @@ static Node *parse_statement(void)
         if (strcmp(word, "HIRES") == 0) return stmt_hires();
         if (strcmp(word, "SOUND") == 0) return stmt_sound();
         if (strcmp(word, "PLAY") == 0) return stmt_play();
+        if (strcmp(word, "ZAP") == 0) return stmt_nullary(S_ZAP);
+        if (strcmp(word, "PING") == 0) return stmt_nullary(S_PING);
+        if (strcmp(word, "SHOOT") == 0) return stmt_nullary(S_SHOOT);
+        if (strcmp(word, "EXPLODE") == 0) return stmt_nullary(S_EXPLODE);
         if (strcmp(word, "PLOT") == 0) return stmt_plot();
         if (strcmp(word, "DRAW") == 0) return stmt_draw();
         if (strcmp(word, "CIRCLE") == 0) return stmt_circle();
@@ -701,8 +705,7 @@ static Node *parse_statement(void)
         if (strcmp(word, "CONT") == 0) return stmt_nullary(S_CONT);
         if (strcmp(word, "LOAD") == 0 || strcmp(word, "SAVE") == 0 ||
             strcmp(word, "CLOAD") == 0 || strcmp(word, "CSAVE") == 0 ||
-            strcmp(word, "TRON") == 0 || strcmp(word, "TROFF") == 0 ||
-            strcmp(word, "SHOOT") == 0 || strcmp(word, "ZAP") == 0)
+            strcmp(word, "TRON") == 0 || strcmp(word, "TROFF") == 0)
             fail(cur_line, "%s is not supported by this compiler", word);
     }
     if (tok->kind == TK_IDENT) {
