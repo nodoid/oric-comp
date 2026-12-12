@@ -346,18 +346,26 @@ what decides, `STEP S` counts up or down with whatever `S` holds.
 The generated code calls the helper library in `asm/mini.asm` (`make mini`),
 which provides CLS, character output, decimal printing, multiply, divide and
 modulo.  Variables live at `$B700`, loop limits at `$B740`, the operand stack
-at `$B760`, the generated code at `$B780` and its strings at `$B900`.
+at `$B760`, the generated code at `$B780` and its strings below the helper
+library, growing down towards the code.
 
 ### Why it cannot compile itself yet
 
 The on-Oric compiler keeps its generated code at `$B780` and pokes the helper
-library at `$BA00`, so it is built with `--heap 0xB7`; `asm/mini.asm` must be
-assembled for base `$BA00` (that is what `make mini` does) because its internal
-`JSR`s are absolute.
+library at `$BA26`, so it is built with `--heap 0xB7`; `asm/mini.asm` must be
+assembled for base `$BA26` (that is what `make mini` does) because its internal
+`JSR`s are absolute.  The library is top-aligned against the trampoline at
+`$BB70`, so every byte it saves becomes code space: clearing the screen a page
+at a time and multiplying the cursor row by five before shifting it to 40
+brought it from 368 bytes to 330, and the code area from 640 to 678 bytes.
 
 At 29 KB the runtime's string heap (it grows upwards from the end of the program
-and is never freed) is no longer the wall: a single source line of 1,600
-characters compiles, where a quarter of that used to fill the heap.  Payload
+and is never freed) is no longer the wall: it has about 15 KB free, many times
+what a source line needs.  String lengths are 16 bit throughout the slicing routines (`rt_strlen16_sa`,
+used by `LEN`, `MID$`, `LEFT$` and `RIGHT$`), so a long literal reports its
+real length and can be sliced past the 255th character; only the result of a
+slice is clamped to 255 bytes, because `rt_alloc` takes its count in `X`.
+Payload
 copies are why the image is this small: `oc` emits `LDA #<index>`/`JSR
 rt_copy2` or `rt_copy4` (five bytes) instead of a twelve or thirteen byte inline
 copy loop, and constants take the same route through `rt_fp_zero`, `rt_fp_one`
@@ -366,9 +374,14 @@ values, deduplicated per program by `gen.c`.
 
 What limits a program now is size, not strings: `oc1` compiles at most 35 lines
 (`DIM S$(35)`, and a 36th stops with `?BS`), and the generated code starts at
-`$B780` and must stop before the helper library at `$BA00`, which leaves 640
-bytes, of which the demo uses about 585.  The byte emitters refuse to write past
-that (`?CODE SPACE`) instead of running into the library.  Two changes are needed before it can compile itself:
+`$B780` and must stop before the helper library at `$BA26`, which leaves 678
+bytes, of which the demo uses about 585.  String literals used to have their own
+fixed area at `$B900`, so a program with strings silently lost the top of the
+code area; they are now written downwards from the library base instead, which
+lets code and strings share the whole 678 bytes.  Both the byte emitters
+(`?CODE SPACE`) and the string allocator refuse to cross the boundary, so an
+oversized program stops with the message instead of quietly corrupting itself.
+23 lines of two `PRINT 1`s fit; a 24th line stops with `?CODE SPACE`.  Two changes are needed before it can compile itself:
 
 * parse character codes from a numeric array instead of `MID$` substrings, so
   the compiler allocates no strings;
@@ -401,6 +414,9 @@ needed.
   significant decimal digits; `PRINT` shows four fraction digits.
 * At most two array dimensions, constant `DIM` sizes up to 255.
 * String heap is bump allocated, so string heavy loops can exhaust memory.
+* A sliced string (`MID$`, `LEFT$`, `RIGHT$`, concatenation) is at most 255
+  bytes, because `rt_alloc` takes its size in one register; longer requests
+  are clamped rather than refused.
 * `DEF FN` is not recursive; parameters are numeric.
 * `GOTO` into a loop body bypasses the `FOR` record, and leaving a subroutine
   with `GOTO` leaks its return address. Both are classic compiled-BASIC

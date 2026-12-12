@@ -218,7 +218,7 @@ and numbers (with `;` between items), `:` statement separators, `IF/THEN`,
 `PEEK`, `CALL`, `CLS`, `END` and `REM`, with a shunting-yard expression
 compiler and a patch list for forward references. The code it produces calls
 the small helper library in [`asm/mini.asm`](asm/mini.asm) (assembled and
-poked in at `$BA00`), so `make mini` must have been run once.
+poked in at `$BA26`), so `make mini` must have been run once.
 
 ```sh
 make mini                                         # the helper library
@@ -229,9 +229,9 @@ oricutron -m atmos -t build/oc1.tap
 Set `DEMO=0` to type a program at the prompt instead of compiling the
 built-in demo.
 
-Memory map used by the generated program: code at `$B780`, strings at
-`$B900`, helper library at `$BA00`, variables at `$B700`, loop limits at
-`$B740` and the operand stack at `$B760`.  The compiler is built with
+Memory map used by the generated program: code at `$B780`, helper library at
+`$BA26`, strings growing down from `$BA26` towards the code, variables at
+`$B700`, loop limits at `$B740` and the operand stack at `$B760`.  The compiler is built with
 `--heap 0xB7` so its own string heap stops at `$B700` instead of overrunning
 the code it is generating.  It also closes the generated code with an `RTS`,
 so a program that does not reach an `END` returns to the `CALL` instead of
@@ -246,8 +246,12 @@ them at `$B780` and `CALL`s them, and the generated program prints `14`, `5`,
 `FOR I=1 TO 5 STEP 2:PRINT I:NEXT I` (a stepped loop on one line). Getting
 there needed the temp stack at `$B700` to use
 absolute addressing (`AD`/`8D`, not the zero-page `A5`/`85`), `CALL` to jump to
-the trampoline at `$BB70` (`$B970` was a typo), the helper library assembled
-for the address it is poked at (`$BA00`, not `$9A00`), its number printer to
+the trampoline at `$BB70` (`$B970` was a typo), the closing `RTS` to be the byte
+`$60` rather than the four characters `\140` it had been written as, which used
+to send a finished program wandering through RAM after its last statement (once
+its code was long enough it cleared the screen or hung, which is why 36
+statements used to print nothing), the helper library assembled
+for the address it is poked at (`$BA26`, not `$9A00`), its number printer to
 preserve `X` across the divider while `mini_putc` must not use the string
 pointer as scratch, and the expression parser to keep the incoming operator
 across a reduction (it was overwritten by the operator being popped), reduce
@@ -275,7 +279,7 @@ of the line at every statement, and `9000` now fetches the current character
 once into `C$` for the scanner to reuse, which cut the `MID$` calls per
 character from about ten to one. That heap relief, plus tightening the target data map, is what lets
 the demo carry a loop: loop limits moved to `$B740` and the operand stack to
-`$B760`, so the code area starts at `$B780` instead of `$B800` and runs 640
+`$B760`, so the code area starts at `$B780` instead of `$B800` and runs 678
 bytes to the helper library, of which the demo uses about 585.
 
 Generated code was the other fat client: an assignment copied two or four
@@ -286,18 +290,22 @@ destination address pairs -- and call `rt_copy2` or `rt_copy4`, five bytes a
 site. Constants take the same route: whole numbers load through `rt_fp_zero`
 and `rt_fp_one`, everything else is a four-byte table entry fetched by
 `rt_const_ra`, so a literal costs five bytes instead of up to twenty. Together
-that took the image from 42,015 to 29,880 bytes. It costs a little speed: the
+that took the image from 42,015 to 29,863 bytes. It costs a little speed: the
 demo compiles in about 350 frames where it used to take 300, which is why the
 test run gives it 450.
 
-Known limits: the compiler image is 29,880 bytes, 14,408 short of the 44,288-byte
-limit `oc` enforces. Three caps still bite at run time: at most 35 source lines
+Known limits: the compiler image is 29,863 bytes, 14,425 short of the 44,288-byte
+limit `oc` enforces. Two caps still bite at run time: at most 35 source lines
 (`DIM S$(35)`, and a 36th stops with `?BS`), the generated code must stop short
-of the helper library at `$BA00`, which leaves 640 bytes for it (the demo uses
-about 585, and anything larger stops with `?CODE SPACE` rather than running
-into the library), and the compiler's never-freed string heap, which used to
-take about 250 characters of source and now takes a 1,600-character line
-(measured) -- the heap stopped being the wall once the image shrank. `PRINT` always ends
+of the helper library at `$BA26`, which leaves 678 bytes for it, shared with the
+program's own string literals because those are stored downwards from the same
+address (23 lines of two `PRINT`s fit, the demo uses about 585 bytes, and
+anything larger stops with `?CODE SPACE` rather than running into the library),
+and nothing else: `LEN` counts in 16 bits and
+`MID$`, `LEFT$` and `RIGHT$` measure their argument the same way, so a source
+line is limited only by code space (a single 327-character line compiles).  The
+compiler's never-freed string heap has about 15 KB free, many times what a line
+needs.  `PRINT` always ends
 with a newline -- a trailing `;` does not suppress it. Self-compilation is
 still out of reach. That needs two changes:
 

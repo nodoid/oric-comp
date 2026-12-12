@@ -1499,6 +1499,32 @@ rt_strlen_loop:
 rt_strlen_done:
         rts
 
+; rt_strlen16_sa: rt_ia = length of rt_sa, 16 bit, so LEN is right for
+; strings longer than 255 bytes.
+rt_strlen16_sa:
+        jsr rt_fix_sa
+        lda #0
+        sta rt_ia
+        sta rt_ia+1
+        lda rt_sa
+        sta rt_src
+        lda rt_sa+1
+        sta rt_src+1
+rt_strlen16_loop:
+        ldy #0
+        lda (rt_src),y
+        beq rt_strlen16_done
+        inc rt_src
+        bne rt_strlen16_nc
+        inc rt_src+1
+rt_strlen16_nc:
+        inc rt_ia
+        bne rt_strlen16_loop
+        inc rt_ia+1
+        jmp rt_strlen16_loop
+rt_strlen16_done:
+        rts
+
 ; rt_strlen_sb: Y = length of rt_sb.
 rt_strlen_sb:
         jsr rt_fix_sb
@@ -1627,22 +1653,39 @@ rt_str_chr:
         sta rt_sa+1
         rts
 
+; The slicing routines measure their argument with rt_strlen16_sa and clamp
+; in 16 bits, so they work on strings longer than 255 bytes.  The result is
+; still limited to 255 bytes by rt_alloc (X is one byte), so a longer request
+; is clamped rather than refused.
+
 ; rt_str_left: rt_sa = left(rt_sa, rt_ia)
 rt_str_left:
-        jsr rt_strlen_sa
-        sty rt_len2
-        lda rt_ia+1
-        bne rt_left_all
         lda rt_ia
-        cmp rt_len2
-        bcc rt_left_ok
+        sta rt_tmp
+        lda rt_ia+1
+        sta rt_tmp+1
+        jsr rt_strlen16_sa
+        lda rt_tmp+1
+        cmp rt_ia+1
+        bcc rt_left_have
+        bne rt_left_all
+        lda rt_tmp
+        cmp rt_ia
+        bcc rt_left_have
 rt_left_all:
-        lda rt_len2
-        sta rt_ia
+        lda rt_ia
+        sta rt_tmp
+        lda rt_ia+1
+        sta rt_tmp+1
+rt_left_have:
+        lda rt_tmp+1
+        beq rt_left_alloc
+        lda #$FF
+        sta rt_tmp
         lda #0
-        sta rt_ia+1
-rt_left_ok:
-        ldx rt_ia
+        sta rt_tmp+1
+rt_left_alloc:
+        ldx rt_tmp
         jsr rt_alloc
         lda rt_sa
         sta rt_src
@@ -1650,7 +1693,7 @@ rt_left_ok:
         sta rt_src+1
         ldy #0
 rt_left_loop:
-        cpy rt_ia
+        cpy rt_tmp
         beq rt_left_done
         lda (rt_src),y
         sta (rt_dst),y
@@ -1665,35 +1708,50 @@ rt_left_done:
 
 ; rt_str_right: rt_sa = right(rt_sa, rt_ia)
 rt_str_right:
-        jsr rt_strlen_sa
-        sty rt_len2
-        lda rt_ia+1
-        bne rt_right_all
         lda rt_ia
-        cmp rt_len2
-        bcc rt_right_ok
+        sta rt_tmp
+        lda rt_ia+1
+        sta rt_tmp+1
+        jsr rt_strlen16_sa
+        lda rt_tmp+1
+        cmp rt_ia+1
+        bcc rt_right_have
+        bne rt_right_all
+        lda rt_tmp
+        cmp rt_ia
+        bcc rt_right_have
 rt_right_all:
-        lda rt_len2
-        sta rt_ia
+        lda rt_ia
+        sta rt_tmp
+        lda rt_ia+1
+        sta rt_tmp+1
+rt_right_have:
+        lda rt_tmp+1
+        beq rt_right_alloc
+        lda #$FF
+        sta rt_tmp
         lda #0
-        sta rt_ia+1
-rt_right_ok:
-        lda rt_len2
+        sta rt_tmp+1
+rt_right_alloc:
+        lda rt_ia
         sec
-        sbc rt_ia
-        sta rt_start
-        ldx rt_ia
+        sbc rt_tmp
+        sta rt_ia2
+        lda rt_ia+1
+        sbc rt_tmp+1
+        sta rt_ia2+1
+        ldx rt_tmp
         jsr rt_alloc
         lda rt_sa
         clc
-        adc rt_start
+        adc rt_ia2
         sta rt_src
         lda rt_sa+1
-        adc #0
+        adc rt_ia2+1
         sta rt_src+1
         ldy #0
 rt_right_loop:
-        cpy rt_ia
+        cpy rt_tmp
         beq rt_right_done
         lda (rt_src),y
         sta (rt_dst),y
@@ -1708,39 +1766,71 @@ rt_right_done:
 
 ; rt_str_mid: rt_sa = mid(rt_sa, rt_ia, rt_ia2)
 rt_str_mid:
-        jsr rt_strlen_sa
-        sty rt_len2
-        lda rt_ia+1
-        bne rt_mid_clamp
         lda rt_ia
+        sta rt_tmp
+        lda rt_ia+1
+        sta rt_tmp+1
+        lda rt_ia2
+        sta rt_tmp2
+        lda rt_ia2+1
+        sta rt_tmp2+1
+        jsr rt_strlen16_sa
+        lda rt_tmp
+        ora rt_tmp+1
         beq rt_mid_empty
-        cmp rt_len2
+        lda rt_tmp+1
+        cmp rt_ia+1
+        bcc rt_mid_start_ok
+        bne rt_mid_empty
+        lda rt_tmp
+        cmp rt_ia
         bcc rt_mid_start_ok
         beq rt_mid_start_ok
-rt_mid_clamp:
         jmp rt_mid_empty
 rt_mid_start_ok:
-        lda rt_len2
+        lda rt_ia
         sec
-        sbc rt_ia
-        clc
-        adc #1
-        sta rt_len3
+        sbc rt_tmp
+        sta rt_ia2
+        lda rt_ia+1
+        sbc rt_tmp+1
+        sta rt_ia2+1
+        inc rt_ia2
+        bne rt_mid_rem_ok
+        inc rt_ia2+1
+rt_mid_rem_ok:
+        lda rt_tmp2
+        and rt_tmp2+1
+        cmp #$FF
+        beq rt_mid_clamp
+        lda rt_tmp2+1
+        cmp rt_ia2+1
+        bcc rt_mid_use_count
+        bne rt_mid_clamp
+        lda rt_tmp2
+        cmp rt_ia2
+        bcs rt_mid_clamp
+rt_mid_use_count:
+        lda rt_tmp2
+        sta rt_ia2
+        lda rt_tmp2+1
+        sta rt_ia2+1
+rt_mid_clamp:
         lda rt_ia2+1
-        bmi rt_mid_rest
-        lda rt_ia2
-        cmp rt_len3
-        bcs rt_mid_rest
-        sta rt_len3
-rt_mid_rest:
-        ldx rt_len3
+        beq rt_mid_alloc
+        lda #$FF
+        sta rt_ia2
+        lda #0
+        sta rt_ia2+1
+rt_mid_alloc:
+        ldx rt_ia2
         jsr rt_alloc
         lda rt_sa
         clc
-        adc rt_ia
+        adc rt_tmp
         sta rt_src
         lda rt_sa+1
-        adc #0
+        adc rt_tmp+1
         sta rt_src+1
         lda rt_src
         sec
@@ -1751,7 +1841,7 @@ rt_mid_rest:
         sta rt_src+1
         ldy #0
 rt_mid_loop:
-        cpy rt_len3
+        cpy rt_ia2
         beq rt_mid_done
         lda (rt_src),y
         sta (rt_dst),y
@@ -1787,10 +1877,7 @@ rt_str_asc:
 
 ; rt_str_len: ra = length of rt_sa
 rt_str_len:
-        jsr rt_strlen_sa
-        sty rt_ia
-        lda #0
-        sta rt_ia+1
+        jsr rt_strlen16_sa
         jsr rt_int_to_fp
         rts
 

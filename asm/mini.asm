@@ -29,7 +29,6 @@ m_cnt  = $19
 m_rem  = $1B
 m_res  = $1D
 m_buf  = $1F
-m_scr  = $0E
 
 ; ---------------------------------------------------------------------------
 ; mini_cls: clear the text screen and home the cursor.
@@ -38,32 +37,26 @@ mini_cls:
         lda #0
         sta m_row
         sta m_col
-        lda #$80
-        sta m_ptr
+        ldy #$80
+        sty m_ptr
         lda #$BB
         sta m_ptr+1
-        lda #<1120
-        sta m_cnt
-        lda #>1120
-        sta m_cnt+1
-cls_loop:
-        ldy #0
+        ldx #4
         lda #32
+cls_page:
+        ldy #0
+cls_loop:
         sta (m_ptr),y
-        inc m_ptr
-        bne cls_noc
-        inc m_ptr+1
-cls_noc:
-        lda m_cnt
-        sec
-        sbc #1
-        sta m_cnt
-        lda m_cnt+1
-        sbc #0
-        sta m_cnt+1
-        lda m_cnt
-        ora m_cnt+1
+        iny
         bne cls_loop
+        inc m_ptr+1
+        dex
+        bne cls_page
+        ldy #95
+cls_tail:
+        sta (m_ptr),y
+        dey
+        bpl cls_tail
         rts
 
 ; ---------------------------------------------------------------------------
@@ -88,6 +81,11 @@ mini_putc:
         sta m_ch
         lda m_row
         sta m_ptr
+        asl a
+        asl a
+        clc
+        adc m_ptr
+        sta m_ptr
         lda #0
         sta m_ptr+1
         asl m_ptr
@@ -96,21 +94,6 @@ mini_putc:
         rol m_ptr+1
         asl m_ptr
         rol m_ptr+1
-        lda m_ptr
-        sta m_scr
-        lda m_ptr+1
-        sta m_scr+1
-        asl m_ptr
-        rol m_ptr+1
-        asl m_ptr
-        rol m_ptr+1
-        lda m_ptr
-        clc
-        adc m_scr
-        sta m_ptr
-        lda m_ptr+1
-        adc m_scr+1
-        sta m_ptr+1
         lda m_ptr
         clc
         adc m_col
