@@ -393,7 +393,7 @@ What limits a program now is size, not strings: `oc1` compiles at most 100 lines
 bytes of image per line, which is why the image is 32,057 bytes), and the
 generated code starts at
 `$B780` and must stop before the helper library at `$BA26`, which leaves 678
-bytes, of which the demo uses about 585.  String literals used to have their own
+bytes, of which the demo uses about 600.  String literals used to have their own
 fixed area at `$B900`, so a program with strings silently lost the top of the
 code area; they are now written downwards from the library base instead, which
 lets code and strings share the whole 678 bytes.  Both the byte emitters

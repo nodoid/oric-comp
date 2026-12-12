@@ -2,9 +2,11 @@
 
 `oc` compiles Oric BASIC programs into standalone 6502 machine code and writes
 a standard Oric tape image (`.tap`) with the autorun flag set. The compiled
-program does not need the BASIC ROM at run time: maths, strings, `PRINT`,
-`FOR`/`NEXT`, `GOSUB`/`RETURN`, `ON ... GOTO/GOSUB`, `DATA`/`READ` and the rest
-are implemented by a small machine-code runtime linked into every image.
+program does not need the BASIC ROM at run time -- the four sound effects
+`ZAP`, `PING`, `SHOOT` and `EXPLODE` are the exceptions, because they *are* ROM
+routines: maths, strings, `PRINT`, `FOR`/`NEXT`, `GOSUB`/`RETURN`,
+`ON ... GOTO/GOSUB`, `DATA`/`READ` and the rest are implemented by a small
+machine-code runtime linked into every image.
 
 ```
 $ make
@@ -286,7 +288,7 @@ once into `C$` for the scanner to reuse, which cut the `MID$` calls per
 character from about ten to one. That heap relief, plus tightening the target data map, is what lets
 the demo carry a loop: loop limits moved to `$B740` and the operand stack to
 `$B760`, so the code area starts at `$B780` instead of `$B800` and runs 678
-bytes to the helper library, of which the demo uses about 585.
+bytes to the helper library, of which the demo uses about 600.
 
 Generated code was the other fat client: an assignment copied two or four
 bytes with a twelve or thirteen byte inline loop, and a compiler that mostly
@@ -297,7 +299,7 @@ site. Constants take the same route: whole numbers load through `rt_fp_zero`
 and `rt_fp_one`, everything else is a four-byte table entry fetched by
 `rt_const_ra`, so a literal costs five bytes instead of up to twenty. Together
 that took the image from 42,015 to 29,880 bytes. It costs a little speed: the
-demo compiles in about 350 frames where it used to take 300, which is why the
+demo compiles in about 390 frames where it used to take 300, which is why the
 test run gives it 450.
 
 Known limits: the compiler image is 32,057 bytes, 12,231 short of the 44,288-byte
@@ -307,7 +309,7 @@ caps still bite at run time: at most 100 source lines (`DIM S$(100)`, and a
 101st stops with `?BS`), and the 678 bytes between `$B780` and the helper
 library at `$BA26`, which the generated code shares with the program's string
 literals (those are stored downwards from the same address): 23 lines of two
-`PRINT`s fit, the demo uses about 585 bytes, and anything larger stops with
+`PRINT`s fit, the demo uses about 600 bytes, and anything larger stops with
 `?CODE SPACE` rather than running into the library.  Source lines themselves are
 no longer capped -- `LEN` counts in 16 bits and `MID$`, `LEFT$` and `RIGHT$`
 measure their argument the same way, so a single 327-character line compiles --
@@ -435,9 +437,9 @@ make test
 
 `make test` runs `tests/run-tests.sh`, which compiles every program in
 `examples/`, `tests/` and `oric/`, then checks that the statements that are
-deliberately unsupported (`LOAD`, `SAVE`, `CLOAD`, `CSAVE`, `TRON`, `TROFF`,
-`SHOOT`, `ZAP`) are refused with the right message, and that a HIRES program
-which would grow into the bitmap at `$A000` is rejected. That exercises the
+deliberately unsupported (`LOAD`, `SAVE`, `CLOAD`, `CSAVE`, `TRON`, `TROFF`)
+are refused with the right message, and that a HIRES program which would grow
+into the bitmap at `$A000` is rejected. That exercises the
 lexer, parser, code generator, assembler and tape writer together on every
 example, including `examples/pacman.bas` and the padded program that must be
 refused.
