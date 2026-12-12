@@ -56,6 +56,8 @@ rt_init:
         sta rt_attr+1
         sta rt_attr+2
         sta rt_attr+3
+        lda #$FF
+        sta rt_pat
         rts
 
 rt_halt:
@@ -1891,6 +1893,44 @@ rt_str_str:
         jsr rt_fmt_num
         rts
 
+; rt_str_hex: rt_sa = HEX$(ra), four upper case digits.
+rt_str_hex:
+        jsr rt_fp_to_int
+        ldx #4
+        jsr rt_alloc
+        lda rt_dst
+        sta rt_sa
+        lda rt_dst+1
+        sta rt_sa+1
+        ldy #0
+        lda rt_ia+1
+        jsr rt_hex_byte
+        lda rt_ia
+        jsr rt_hex_byte
+        rts
+
+; rt_hex_byte: write A as two hex digits at (rt_dst),y and advance y.
+rt_hex_byte:
+        pha
+        lsr a
+        lsr a
+        lsr a
+        lsr a
+        jsr rt_hex_digit
+        pla
+        and #$0F
+rt_hex_digit:
+        cmp #10
+        bcc rt_hex_add
+        clc
+        adc #7
+rt_hex_add:
+        clc
+        adc #48
+        sta (rt_dst),y
+        iny
+        rts
+
 ; ---------------------------------------------------------------------------
 ; PEEK / POKE
 ; ---------------------------------------------------------------------------
@@ -1919,6 +1959,38 @@ rt_poke:
         sta rt_tmp2+1
         ldy #0
         lda rt_tmp2
+        sta (rt_ptr),y
+        rts
+
+; rt_deek: read two bytes, low first, and return them as a number.  A value
+; above 32767 reads back negative, like the 16 bit integer conversion DEEK
+; shares with AND/OR.
+rt_deek:
+        jsr rt_fp_to_int
+        lda rt_ia
+        sta rt_ptr
+        lda rt_ia+1
+        sta rt_ptr+1
+        ldy #0
+        lda (rt_ptr),y
+        sta rt_ia
+        iny
+        lda (rt_ptr),y
+        sta rt_ia+1
+        jsr rt_int_to_fp
+        rts
+
+; rt_doke: write rt_ia2 to the address in rt_ia, low byte first.
+rt_doke:
+        lda rt_ia
+        sta rt_ptr
+        lda rt_ia+1
+        sta rt_ptr+1
+        ldy #0
+        lda rt_ia2
+        sta (rt_ptr),y
+        iny
+        lda rt_ia2+1
         sta (rt_ptr),y
         rts
 
@@ -2936,6 +3008,29 @@ rt_hc_text_next:
         bne rt_hc_text
         rts
 
+; rt_curmov: move the graphics cursor to rt_ia, rt_ia2 without drawing.
+; DRAW and CIRCLE work from this cursor, so CURMOV sets up a shape without
+; leaving a pixel behind the way PLOT does.
+rt_curmov:
+        lda rt_ia
+        sta rt_gx
+        lda rt_ia+1
+        sta rt_gx+1
+        lda rt_ia2
+        sta rt_gy
+        lda rt_ia2+1
+        sta rt_gy+1
+        rts
+
+; rt_pattern: the byte FILL writes to the bitmap (rt_ia, kept to the six pixel
+; bits plus the bit 6 every visible HIRES byte needs).
+rt_pattern:
+        lda rt_ia
+        and #$3F
+        ora #$40
+        sta rt_pat
+        rts
+
 ; rt_plot: plot a pixel at rt_ia, rt_ia2 and make it the graphics cursor.
 rt_plot:
         lda rt_ia
@@ -3591,3 +3686,4 @@ rt_ink       .res 1
 rt_paper     .res 1
 rt_ink_set   .res 1
 rt_attr_byte .res 1
+rt_pat       .res 1

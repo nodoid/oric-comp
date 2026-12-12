@@ -120,6 +120,20 @@ variables, closing several loops; the names must match the open `FOR`s.
 `GOTO` out of a loop does not corrupt the CPU stack. A `NEXT` with no open
 `FOR` raises `?NF ERROR`.
 
+### REPEAT / UNTIL
+
+```
+REPEAT
+...
+UNTIL condition
+```
+
+The body always runs at least once; `UNTIL` jumps back to its `REPEAT` while
+the condition is false, and falls through when it is true. Loops may nest to 32
+deep, and unlike `FOR`/`NEXT` they need no runtime stack: each one is a label
+and one branch. An `UNTIL` with no open `REPEAT`, or a `REPEAT` still open
+at the end of the program, is a compile error.
+
 ### DIM / DATA / READ / RESTORE
 
 `DATA` items may be numbers, quoted strings, or bare words (taken as strings).
@@ -142,10 +156,13 @@ Parameters are numeric, passed by value into fixed slots. `FN` definitions may
 appear anywhere in the program; the body is compiled once, out of line.
 Recursion is not supported.
 
-### POKE / PEEK
+### POKE / PEEK / DOKE / DEEK
 
 `POKE address,value` writes the low byte of `value`; `PEEK(address)` returns a
-byte as a number. `address` is converted to an integer.
+byte as a number. `DOKE address,value` writes both bytes, low first, and
+`DEEK(address)` reads them back. `address` is converted to an integer, and a
+`DEEK` value above 32767 comes back negative because it goes through the same
+16-bit integer conversion as `AND` and `OR`.
 
 ### CLS / TEXT
 
@@ -212,6 +229,25 @@ using the same addressing as `PLOT`, so `PLOT x,y: PRINT POINT(x,y)` prints 1.
 `SCRN$(x,y)` reads a character from the *text* screen (`$BB80`), not the
 bitmap, as on the Oric.
 
+### CURSET / CURMOV / PATTERN
+
+```
+CURSET x,y[,m]
+CURMOV x,y
+PATTERN n
+```
+
+`CURSET` places the graphics cursor at `x,y` and, unless `m` is zero, plots
+that pixel as well; `CURMOV` only moves the cursor. `DRAW` and `CIRCLE` work
+from the cursor, so `CURMOV x,y: CIRCLE r` draws a circle centred on `x,y`
+without leaving a pixel behind the way `PLOT` does.
+
+`PATTERN n` sets the byte `FILL` writes: its low six bits are the pixels of the
+byte, so `PATTERN 0` blanks the bitmap (keeping the bit 6 that makes a HIRES
+byte visible) and `PATTERN 63` fills it solid. `FILL n` sets the pattern and
+fills in one statement. Without a `PATTERN` the bitmap is filled solid, as
+before.
+
 ### INK / PAPER
 
 ```
@@ -251,8 +287,9 @@ used on it, and rows that were not drawn keep the colour they had.
 
 ### FILL
 
-`FILL` with no arguments fills the whole bitmap in the current ink colour (or
-clears it, in text mode, like `CLS`).
+`FILL` fills the whole bitmap in the current ink colour and the pattern set by
+`PATTERN` (solid, if it was never used); `FILL n` sets the pattern to `n`
+first. In text mode it clears the screen, like `CLS`.
 
 Because the bitmap starts at `$A000`, a program that uses `HIRES` must end
 below `$A000`: the screen would otherwise overwrite the running code. `oc`
@@ -360,8 +397,9 @@ visible.
 | `SQR(x)` | square root, Newton iteration; negative input gives `?FC ERROR` |
 | `RND[(x)]` | pseudo-random fraction `0 <= r < 1`; the argument is ignored |
 | `PEEK(a)` | byte at address `a` |
+| `DEEK(a)` | two bytes at `a`, low first; 32768..65535 read back negative |
 | `POS(x)` | current text column; the argument is ignored |
-| `FRE(x)` | bytes free between the end of the image and the bitmap (`$A000` in HIRES mode, `$B000` in text mode), clamped to 32767 |
+| `FRE(x)` | bytes free between the heap and its ceiling (`$A000` in HIRES mode, `$BB00` in text mode, or the `--heap` value), clamped to 32767 |
 | `POINT(x,y)` | 1 if the bitmap pixel is set, otherwise 0 |
 | `SCRN$(x,y)` | the character at text row `y`, column `x`, as a string |
 | `SIN(x)` `COS(x)` `TAN(x)` `ATN(x)` | radians; `SIN`, `COS` and `TAN` reduce the argument modulo 2*pi and fold it into -pi..pi, `ATN` returns -pi/2 to pi/2 |
@@ -374,6 +412,7 @@ visible.
 | `VAL(s$)` | parses a leading signed decimal number, 0 if there is none |
 | `CHR$(n)` | one character string |
 | `STR$(n)` | number as text, no leading or trailing space |
+| `HEX$(n)` | number as four upper case hex digits, e.g. `HEX$(255)` is `"00FF"` |
 | `LEFT$(s$,n)` | first `n` characters |
 | `RIGHT$(s$,n)` | last `n` characters |
 | `MID$(s$,a[,n])` | `n` characters from position `a` (1 based); without `n`, to the end |
@@ -426,9 +465,10 @@ stop:
   one unit in the fourth decimal place rather than to five-byte float
   precision;
 * full variable names, not two significant characters;
-* `INPUT` reads one variable per line rather than accepting a comma separated list;
-* cassette/disk commands and `TRON`/`TROFF` are compile errors, and `FILL`
-  takes no arguments; `LIST` and `CONT` do nothing;
+* `INPUT` prompts for each variable on its own line; the interpreter takes a
+  comma separated list from a single line;
+* cassette/disk commands and `TRON`/`TROFF` are compile errors; `LIST` and
+  `CONT` do nothing;
 * `ZAP`, `PING`, `SHOOT` and `EXPLODE` call the BASIC ROM rather than a runtime
   routine, so they need the Oric-1/Atmos ROM to be present;
 * `SOUND` and `PLAY` block until the note finishes and `PLAY` only accepts a

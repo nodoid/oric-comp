@@ -44,6 +44,20 @@ for f in examples/*.bas tests/*.bas oric/*.bas; do
     fi
 done
 
+# --- REPEAT and UNTIL must match -------------------------------------------
+printf '10 UNTIL 1\n' > "$tmp/until.bas"
+if "$OC" "$tmp/until.bas" -o "$tmp/until.tap" > "$tmp/until.log" 2>&1; then
+    fail "UNTIL without REPEAT was accepted"
+elif ! grep -q "UNTIL without REPEAT" "$tmp/until.log"; then
+    fail "UNTIL without REPEAT: unexpected error: $(cat "$tmp/until.log")"
+fi
+printf '10 REPEAT\n' > "$tmp/repeat.bas"
+if "$OC" "$tmp/repeat.bas" -o "$tmp/repeat.tap" > "$tmp/repeat.log" 2>&1; then
+    fail "REPEAT without UNTIL was accepted"
+elif ! grep -q "REPEAT without UNTIL" "$tmp/repeat.log"; then
+    fail "REPEAT without UNTIL: unexpected error: $(cat "$tmp/repeat.log")"
+fi
+
 # --- a HIRES program that would overwrite the bitmap is refused -------------
 {
     echo "10 HIRES"
@@ -105,7 +119,7 @@ else
     run_screen tests/features.bas 900 \
         "INK=5/PT=1/0/1" "PI=3.1415/SIN=0/COS=1" "ATN=.7854/EXP=2/LOG=.6931" \
         "TAN=0/TRUE=1/FALSE=0" "CALL=OK" "WAIT=OK" "FRE=1/POS=1" \
-        "LIST/CONT=OK" "FX=OK" "RUN=OK"
+        "LIST/CONT=OK" "FX=OK" "DK=4660/HX=00FF/RP=4" "RUN=OK"
     # The heap ceiling is per program: the default works, a deliberately tiny
     # one must fail with the runtime error.
     "$OC" tests/heap.bas -o "$tmp/heap.tap" > /dev/null 2>&1
@@ -136,6 +150,26 @@ else
         esac
     else
         fail "oc1: no code snapshot"
+    fi
+
+    # graphics.bas: PATTERN 0 blanks the bitmap to $40, CURSET plots one pixel
+    # and CURMOV seeds the cursor that CIRCLE and DRAW work from.  Offsets are
+    # y*40 + x/6 within the bitmap.
+    ( cd "${EMU_DIR:-.}" && SDL_AUDIODRIVER=dummy ORIC_WARP=1 ORIC_DUMP=150 \
+        ORIC_SNAP="40960,8000,$tmp/graphics.bin" ORIC_EXIT=1 \
+        ORIC_RUN="$tmp/graphics.tap" \
+        perl -e 'alarm 120; exec @ARGV' "$EMU" -m atmos -R soft ) > /dev/null 2>&1
+    if [ -f "$tmp/graphics.bin" ]; then
+        byte=$(od -An -tx1 -j402 -N1 "$tmp/graphics.bin" | tr -d ' ')
+        [ "$byte" = "60" ] || fail "graphics: CURSET pixel is '$byte', expected 60"
+        byte=$(od -An -tx1 -j220 -N1 "$tmp/graphics.bin" | tr -d ' ')
+        [ "$byte" = "40" ] || fail "graphics: blank bitmap byte is '$byte', expected 40"
+        byte=$(od -An -tx1 -j803 -N1 "$tmp/graphics.bin" | tr -d ' ')
+        [ "$byte" != "40" ] || fail "graphics: CIRCLE drew nothing at its cursor"
+        byte=$(od -An -tx1 -j1207 -N1 "$tmp/graphics.bin" | tr -d ' ')
+        [ "$byte" = "7f" ] || fail "graphics: DRAW row byte is '$byte', expected 7f"
+    else
+        fail "graphics: no bitmap snapshot"
     fi
 
     # Pac-Man: the maze is blue above the middle and green below it, so check

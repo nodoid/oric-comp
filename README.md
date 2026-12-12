@@ -13,7 +13,7 @@ $ make
 $ ./build/oc examples/hello.bas
 oc: examples/hello.bas -> examples/hello.tap
     tape name   HELLO
-    load/run at $0500-$22B4 (7605 bytes)
+    load/run at $0500-$248C (8077 bytes)
     in Oricutron: insert the tape (it autoruns); on a real Oric: CLOADM""
 ```
 
@@ -152,8 +152,8 @@ A HIRES program must end below `$A000`, because the bitmap it draws into starts
 there and would otherwise overwrite the running code. `oc` accepts images up to
 `$B200` and enforces the tighter limit itself for programs that contain
 `HIRES`: one that grows past `$A000` is refused with
-`program is too large for HIRES: N bytes, ... (M over)`. This example is 29,268
-bytes and ends at `$7753`, comfortably inside the limit; the test suite checks
+`program is too large for HIRES: N bytes, ... (M over)`. This example is 23,030
+bytes and ends at `$5EF5`, comfortably inside the limit; the test suite checks
 the refusal with a padded program that is grown past `$A000`.
 
 ### Interpreted versus compiled speed
@@ -302,7 +302,7 @@ that took the image from 42,015 to 29,880 bytes. It costs a little speed: the
 demo compiles in about 390 frames where it used to take 300, which is why the
 test run gives it 450.
 
-Known limits: the compiler image is 32,057 bytes, 12,231 short of the 44,288-byte
+Known limits: the compiler image is 32,216 bytes, 12,072 short of the 44,288-byte
 limit `oc` enforces; the line table and the effect statements are what grew it
 from the 29,880 above. Two
 caps still bite at run time: at most 100 source lines (`DIM S$(100)`, and a
@@ -313,8 +313,9 @@ literals (those are stored downwards from the same address): 23 lines of two
 `?CODE SPACE` rather than running into the library.  Source lines themselves are
 no longer capped -- `LEN` counts in 16 bits and `MID$`, `LEFT$` and `RIGHT$`
 measure their argument the same way, so a single 327-character line compiles --
-and the never-freed string heap has about 15 KB free.  `PRINT` always ends
-with a newline -- a trailing `;` does not suppress it. Self-compilation is
+and the never-freed string heap has about 15 KB free.  `PRINT` ends with a
+newline unless the last item is followed by `;` or `,`, which leaves the cursor
+where it stopped. Self-compilation is
 still out of reach. That needs two changes:
 
 * the parser must work on character codes in a numeric array rather than on
@@ -331,13 +332,13 @@ checks that its compiled demo prints `14`, `5`, `1`, `11`, `0`, `1`, `3` and
 
 | Area | Supported |
 | --- | --- |
-| Statements | `PRINT` (`;` `,` `TAB` `SPC`), `LET`, `IF/THEN/ELSE`, `GOTO`, `GOSUB`, `RETURN`, `ON ... GOTO`, `ON ... GOSUB`, `FOR/NEXT/STEP`, `DIM`, `DATA`, `READ`, `RESTORE [line]`, `DEF FN`, `POKE`, `CLS`/`TEXT`, `REM`, `END`/`STOP`, `INK`, `PAPER`, `FILL`, `CALL`, `WAIT`, `RUN`, `NEW`, `LIST`, `CONT` |
+| Statements | `PRINT` (`;` `,` `TAB` `SPC`), `LET`, `IF/THEN/ELSE`, `GOTO`, `GOSUB`, `RETURN`, `ON ... GOTO`, `ON ... GOSUB`, `FOR/NEXT/STEP`, `REPEAT/UNTIL`, `DIM`, `DATA`, `READ`, `RESTORE [line]`, `DEF FN`, `POKE`, `DOKE`, `CLS`/`TEXT`, `REM`, `END`/`STOP`, `INK`, `PAPER`, `FILL [pattern]`, `CALL`, `WAIT`, `RUN`, `NEW`, `LIST`, `CONT` |
 | Input | `INPUT` (with an optional prompt), `GET`, `KEY$` (non blocking key read) |
-| Graphics | `HIRES`, `PLOT`, `DRAW`, `CIRCLE`, `INK`, `PAPER`, `FILL`, `POINT(x,y)` on the 240×200 Oric HIRES screen |
+| Graphics | `HIRES`, `PLOT`, `DRAW`, `CIRCLE`, `CURSET`, `CURMOV`, `PATTERN`, `INK`, `PAPER`, `FILL`, `POINT(x,y)` on the 240×200 Oric HIRES screen |
 | Sound | `SOUND channel,period,duration` and `PLAY "music"` on the AY-3-8912, plus the ROM effects `ZAP`, `PING`, `SHOOT` and `EXPLODE`, which play to the end before the next statement |
 | Numbers | signed 16.16 fixed point, 32 bit arithmetic: `+ - * / ^ MOD`, comparisons, bitwise `AND`/`OR`/`NOT` |
-| Strings | literals, `+` concatenation, comparisons, `LEN`, `ASC`, `VAL`, `CHR$`, `STR$`, `LEFT$`, `MID$`, `RIGHT$`, `SCRN$(x,y)` |
-| Numeric functions | `ABS`, `SGN`, `INT`, `SQR`, `RND`, `PEEK`, `POS`, `FRE`, `SIN`, `COS`, `TAN`, `ATN`, `EXP`, `LOG` |
+| Strings | literals, `+` concatenation, comparisons, `LEN`, `ASC`, `VAL`, `CHR$`, `STR$`, `HEX$`, `LEFT$`, `MID$`, `RIGHT$`, `SCRN$(x,y)` |
+| Numeric functions | `ABS`, `SGN`, `INT`, `SQR`, `RND`, `PEEK`, `DEEK`, `POS`, `FRE`, `SIN`, `COS`, `TAN`, `ATN`, `EXP`, `LOG` |
 | Constants | `PI`, `TRUE`, `FALSE` |
 | Arrays | one and two dimensional, numeric and string |
 | Control | `ON` out of range falls through to the next statement, as on the Oric |
@@ -367,8 +368,9 @@ because the program is compiled rather than interpreted:
 
 * `INK n` and `PAPER n` (0–7) colour the bitmap from then on; `POKE`ing the
   attribute byte of a row still works;
-* `FILL` takes no arguments: it fills the whole HIRES bitmap with the current
-  ink (in text mode it clears the screen, like `CLS`);
+* `FILL [pattern]` fills the whole HIRES bitmap with the current ink and the
+  pattern (all pixels when none was given, as `PATTERN` sets it); in text mode
+  it clears the screen, like `CLS`;
 * `CALL addr` calls the machine-code routine at `addr`, keeping `A`, `X`, `Y`
   and the flags intact across the call;
 * `WAIT addr,mask[,xor]` waits until `(PEEK(addr) XOR xor) AND mask` is
@@ -448,8 +450,12 @@ When `vendor/oricutron/oricutron` exists (built by `make emulator`) the script
 also runs the programs on the emulator and checks what they produce:
 
 * `hello.bas`, `arrays.bas` and `tests/features.bas` must print their expected
-text, which covers `INK`, `POINT`, `FILL`, the maths functions, `CALL`, `WAIT`,
-`FRE`, `POS`, `LIST`/`CONT`, `RUN` and `NEW`;
+text, which covers `INK`, `POINT`, `FILL`, `DEEK`/`DOKE`, `HEX$`,
+`REPEAT`/`UNTIL`, the maths functions, `CALL`, `WAIT`, `FRE`, `POS`,
+`LIST`/`CONT`, `RUN` and `NEW`;
+* `tests/graphics.bas` must leave the bitmap bytes that `PATTERN`, `FILL`,
+  `CURSET`, `CURMOV`, `CIRCLE` and `DRAW` should have written, read back from
+  a snapshot of `$A000`;
 * `tests/heap.bas` must print `HEAPOK` at the default ceiling, and
   `tests/heaptiny.bas`, compiled with `--heap 0x10`, must stop with the `?OS
   ERROR` heap check instead;

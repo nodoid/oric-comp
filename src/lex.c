@@ -147,9 +147,12 @@ void fail_asm(int line, const char *fmt, ...)
 /* -- keyword table ------------------------------------------------------ */
 static const char *const STATEMENT_KEYWORDS[] = {
     "PRINT", "LET", "IF", "THEN", "ELSE", "GOTO", "GOSUB", "RETURN", "ON",
-    "FOR", "TO", "STEP", "NEXT", "DIM", "DATA", "READ", "RESTORE", "REM",
-    "END", "STOP", "CLS", "TEXT", "POKE", "DEF", "FN", "CALL", "WAIT",
-    "INPUT", "HIRES", "PLOT", "DRAW", "CIRCLE", "SOUND", "PLAY", "INK",
+    "FOR", "TO", "STEP", "NEXT", "REPEAT", "UNTIL", "DIM", "DATA", "READ",
+    "RESTORE", "REM",
+    "END", "STOP", "CLS", "TEXT", "POKE", "DOKE", "DEF", "FN", "CALL",
+    "WAIT",
+    "INPUT", "HIRES", "PLOT", "DRAW", "CIRCLE", "CURSET", "CURMOV",
+    "PATTERN", "SOUND", "PLAY", "INK",
     "PAPER", "LOAD", "SAVE", "CLOAD", "CSAVE", "NEW", "RUN", "LIST",
     "GET", "CONT", "TRON", "TROFF", "SHOOT", "ZAP", "PING", "EXPLODE",
     "FILL",
@@ -157,7 +160,8 @@ static const char *const STATEMENT_KEYWORDS[] = {
 };
 
 static const char *const FUNCTION_KEYWORDS[] = {
-    "ABS", "SGN", "INT", "SQR", "RND", "PEEK", "LEN", "ASC", "CHR$", "STR$",
+    "ABS", "SGN", "INT", "SQR", "RND", "PEEK", "DEEK", "LEN", "ASC", "CHR$",
+    "STR$", "HEX$",
     "VAL", "LEFT$", "MID$", "RIGHT$", "TAB", "SPC", "KEY$", "FRE", "POS",
     "SIN", "COS", "TAN", "ATN", "EXP", "LOG", "PI", "TRUE", "FALSE", "EOF",
     "SCRN$", "POINT",

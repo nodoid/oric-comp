@@ -37,7 +37,7 @@ It is split so an image only pays for what it uses:
 | `asm/math.asm` | the program uses `SIN`, `COS`, `TAN`, `ATN`, `EXP` or `LOG` |
 
 That matters because a HIRES program has to fit below the bitmap at `$A000`:
-`examples/pacman.bas` uses neither module and compiles to 39,485 of the 39,680
+`examples/pacman.bas` uses neither module and compiles to 23,030 of the 39,680
 bytes available.
 
 ## Memory map of a compiled program
@@ -108,14 +108,15 @@ for array address computation.
 Strings use `rt_sa` and `rt_sb` (two-byte pointers). A zero pointer means the
 empty string and is normalised by `rt_fix_sa`/`rt_fix_sb`.
 
-`rt_alloc` bump-allocates from `rt_heap` and fails with `?OS ERROR` at
-`$B000`. Strings are never freed.
+`rt_alloc` bump-allocates from `rt_heap` and fails with `?OS ERROR` when the
+heap reaches `rt_heap_hi`: `$BB` in text mode, `$A0` for a program that uses
+`HIRES`, or whatever `--heap` chose. Strings are never freed.
 
 ## Control flow
 
 * `GOTO` compiles to `JMP L_n`.
 * `GOSUB` pushes a return address on a software stack (`rt_gosub_stack`,
-  64 entries) with `rt_gosub_push` and jumps; `RETURN` is `JMP rt_return`,
+  63 entries) with `rt_gosub_push` and jumps; `RETURN` is `JMP rt_return`,
   which pops and does an indirect jump. This keeps the CPU stack out of
   BASIC's control flow, so `GOTO` out of a subroutine cannot crash the
   machine; it leaks one subroutine stack entry instead.
@@ -199,6 +200,15 @@ HIRES pixels live at `$A000 + y*40 + x/6`. Within a byte the six pixels are
 bits 5 down to 0, bit 5 being the leftmost, and a set bit means ink. A byte
 whose bits 5 and 6 are both clear would be a serial attribute to the ULA, so
 every pixel byte keeps bit 6 set and a cleared screen is filled with `$40`.
+
+`rt_plot` copies its arguments into the graphics cursor (`rt_gx`, `rt_gy`)
+before setting the pixel, which is why `DRAW` and `CIRCLE` continue from where
+the last `PLOT` left off; `rt_curmov` sets the cursor without drawing, and
+`CURSET` compiles to that call plus a branch on its third argument, so whether
+the pixel is drawn is decided at run time.  `rt_fill` takes its pixel byte
+from `rt_pat`, which
+`rt_pattern` sets from the low six bits of the argument plus bit 6; `rt_init`
+leaves it at `$FF` so a program that never uses `PATTERN` fills solid.
 
 `rt_set_pixel` divides x by six by repeated subtraction, computes the row
 offset with `rt_mul16`, ORs in the mask and stores the byte. Pixel `x` is bit
@@ -312,9 +322,13 @@ execution of the generated code without a keyboard or a display.
 `tests/features.bas` is the behaviour test for the newer statements and
 functions: it draws with `INK`, checks the attribute byte with `PEEK`, round
 trips `PLOT`/`POINT`, runs `FILL`, calls a one-byte `RTS` through `CALL`, waits
-on a byte it has just poked, prints `PI`, `TRUE`, `FALSE`, `FRE` and `POS`, and
-finishes with `RUN` (guarded so it restarts once) and `NEW`, printing a marker
-after each so a screen check can see that they jumped where they should.
+on a byte it has just poked, plays the four ROM effects, round trips `DOKE`
+through `DEEK`, prints `HEX$` of two values, counts with `REPEAT`/`UNTIL`,
+prints `PI`, `TRUE`, `FALSE`, `FRE` and `POS`, and finishes with `RUN` (guarded
+so it restarts once) and `NEW`, printing a marker after each so a screen check
+can see that they jumped where they should.  `tests/graphics.bas` covers the
+other side of the graphics code: its bitmap is read back from an `ORIC_SNAP`
+of `$A000` and four bytes are compared.
 
 ## The on-Oric compiler
 
@@ -390,7 +404,7 @@ values, deduplicated per program by `gen.c`.
 
 What limits a program now is size, not strings: `oc1` compiles at most 100 lines
 (`DIM S$(100)`, and a 101st stops with `?BS`; the `LN`/`AD` tables cost ten
-bytes of image per line, which is why the image is 32,057 bytes), and the
+bytes of image per line, which is why the image is 32,216 bytes), and the
 generated code starts at
 `$B780` and must stop before the helper library at `$BA26`, which leaves 678
 bytes, of which the demo uses about 600.  String literals used to have their own
@@ -439,8 +453,8 @@ needed.
 * `GOTO` into a loop body bypasses the `FOR` record, and leaving a subroutine
   with `GOTO` leaks its return address. Both are classic compiled-BASIC
   limitations and are documented rather than hidden.
-* Cassette/disk commands and `TRON`/`TROFF` are rejected at compile time;
-  `LIST` and `CONT` compile to nothing and `FILL` takes no arguments.
+* Cassette/disk commands and `TRON`/`TROFF` are rejected at compile time, and
+  `LIST` and `CONT` compile to nothing.
 * The ROM sound effects assume an Oric-1/Atmos BASIC ROM at the usual
   addresses, and their audio stops when the program overwrites the AY
   registers itself.

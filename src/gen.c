@@ -97,6 +97,12 @@ typedef struct {
     ForFrame for_stack[32];
     int nfor;
 
+    /* Labels of the RPEn loops that are still open, with the line each one
+       started on so an unterminated REPEAT can name it. */
+    char *repeat_stack[32];
+    int repeat_lines[32];
+    int nrepeat;
+
     Jump *jumps;
     int njumps, capjumps;
 
@@ -412,6 +418,7 @@ static int is_string_node(Gen *gen, Node *node)
     case N_FUNC: {
         const char *name = node->name;
         return strcmp(name, "CHR$") == 0 || strcmp(name, "STR$") == 0 ||
+               strcmp(name, "HEX$") == 0 ||
                strcmp(name, "LEFT$") == 0 || strcmp(name, "MID$") == 0 ||
                strcmp(name, "RIGHT$") == 0 || strcmp(name, "KEY$") == 0 ||
                strcmp(name, "SCRN$") == 0;
@@ -655,6 +662,7 @@ static void gen_num_func(Gen *gen, Node *node, int depth)
     if (strcmp(name, "ABS") == 0 || strcmp(name, "SGN") == 0 ||
         strcmp(name, "INT") == 0 || strcmp(name, "SQR") == 0 ||
         strcmp(name, "RND") == 0 || strcmp(name, "PEEK") == 0 ||
+        strcmp(name, "DEEK") == 0 ||
         strcmp(name, "SIN") == 0 || strcmp(name, "COS") == 0 ||
         strcmp(name, "TAN") == 0 || strcmp(name, "ATN") == 0 ||
         strcmp(name, "EXP") == 0 || strcmp(name, "LOG") == 0) {
@@ -673,13 +681,14 @@ static void gen_num_func(Gen *gen, Node *node, int depth)
         else if (strcmp(name, "SQR") == 0) routine = "rt_fp_sqr";
         else if (strcmp(name, "RND") == 0) routine = "rt_rnd";
         else if (strcmp(name, "PEEK") == 0) routine = "rt_peek";
+        else if (strcmp(name, "DEEK") == 0) routine = "rt_deek";
         else if (strcmp(name, "SIN") == 0) routine = "rt_fp_sin";
         else if (strcmp(name, "COS") == 0) routine = "rt_fp_cos";
         else if (strcmp(name, "TAN") == 0) routine = "rt_fp_tan";
         else if (strcmp(name, "ATN") == 0) routine = "rt_fp_atn";
         else if (strcmp(name, "EXP") == 0) routine = "rt_fp_exp";
         else routine = "rt_fp_log";
-        if (strcmp(name, "PEEK") == 0)
+        if (strcmp(name, "PEEK") == 0 || strcmp(name, "DEEK") == 0)
             emit(gen, "jsr rt_fp_to_int");
         if (strcmp(name, "SIN") == 0 || strcmp(name, "COS") == 0 ||
             strcmp(name, "TAN") == 0 || strcmp(name, "ATN") == 0 ||
@@ -800,6 +809,13 @@ static void gen_str(Gen *gen, Node *node, int depth)
                 fail(node->line, "STR$ needs one argument");
             gen_num(gen, node->kids[0], depth);
             emit(gen, "jsr rt_str_str");
+            return;
+        }
+        if (strcmp(name, "HEX$") == 0) {
+            if (nargs != 1)
+                fail(node->line, "HEX$ needs one argument");
+            gen_num(gen, node->kids[0], depth);
+            emit(gen, "jsr rt_str_hex");
             return;
         }
         if (strcmp(name, "LEFT$") == 0 || strcmp(name, "RIGHT$") == 0) {
@@ -1479,6 +1495,26 @@ static void statement(Gen *gen, Node *node)
     case S_NEXT:
         do_next(gen, node);
         return;
+    case S_REPEAT: {
+        char *top;
+        if (gen->nrepeat >= 32)
+            fail(node->line, "REPEAT loops nested too deeply");
+        top = new_label(gen, "RP");
+        label(gen, top);
+        gen->repeat_stack[gen->nrepeat] = top;
+        gen->repeat_lines[gen->nrepeat] = node->line;
+        gen->nrepeat++;
+        return;
+    }
+    case S_UNTIL:
+        if (!gen->nrepeat)
+            fail(node->line, "UNTIL without REPEAT");
+        gen_num(gen, node->x, 0);
+        emit(gen, "jsr rt_truthy");
+        emit(gen, "cmp #0");
+        /* Loop back while the condition is false. */
+        emit(gen, "beq %s", gen->repeat_stack[--gen->nrepeat]);
+        return;
     case S_DIM:
         do_dim(gen, node);
         return;
@@ -1586,6 +1622,33 @@ static void statement(Gen *gen, Node *node)
         emit(gen, "jsr rt_fp_to_int");
         emit(gen, "jsr rt_circle");
         return;
+    case S_CURMOV:
+        gen_plot_args(gen, node->x, node->y);
+        emit(gen, "jsr rt_curmov");
+        return;
+    case S_CURSET: {
+        /* CURSET x,y[,m]: place the graphics cursor, and plot the pixel too
+           when m is non-zero (the interpreter's default). */
+        gen_plot_args(gen, node->x, node->y);
+        emit(gen, "jsr rt_curmov");
+        if (node->z) {
+            char *skip = new_label(gen, "CS");
+            gen_num(gen, node->z, 0);
+            emit(gen, "jsr rt_truthy");
+            emit(gen, "cmp #0");
+            emit(gen, "beq %s", skip);
+            emit(gen, "jsr rt_set_pixel");
+            label(gen, skip);
+        } else {
+            emit(gen, "jsr rt_set_pixel");
+        }
+        return;
+    }
+    case S_PATTERN:
+        gen_num(gen, node->x, 0);
+        emit(gen, "jsr rt_fp_to_int");
+        emit(gen, "jsr rt_pattern");
+        return;
     case S_POKE:
         gen_num(gen, node->x, 0);
         emit(gen, "jsr rt_fp_to_int");
@@ -1595,6 +1658,16 @@ static void statement(Gen *gen, Node *node)
         copy_mem(gen, "rt_ia", "rt_ia2", 2);
         copy_mem(gen, "rt_ai", "rt_ia", 2);
         emit(gen, "jsr rt_poke");
+        return;
+    case S_DOKE:
+        gen_num(gen, node->x, 0);
+        emit(gen, "jsr rt_fp_to_int");
+        copy_mem(gen, "rt_ia", "rt_ai", 2);
+        gen_num(gen, node->y, 0);
+        emit(gen, "jsr rt_fp_to_int");
+        copy_mem(gen, "rt_ia", "rt_ia2", 2);
+        copy_mem(gen, "rt_ai", "rt_ia", 2);
+        emit(gen, "jsr rt_doke");
         return;
     case S_DEF:
         do_def(gen, node);
@@ -1613,6 +1686,11 @@ static void statement(Gen *gen, Node *node)
         return;
     case S_FILL:
         gen->uses_ext = 1;
+        if (node->x) {
+            gen_num(gen, node->x, 0);
+            emit(gen, "jsr rt_fp_to_int");
+            emit(gen, "jsr rt_pattern");
+        }
         emit(gen, "jsr rt_fill");
         return;
     case S_CALL:
@@ -1887,6 +1965,8 @@ Buf *generate(Program *program, int hires, int heap_hi)
     if (gen.nfor)
         fail(program->lines[program->nlines - 1].number,
              "FOR without NEXT (%s)", gen.for_stack[gen.nfor - 1].var);
+    if (gen.nrepeat)
+        fail(gen.repeat_lines[gen.nrepeat - 1], "REPEAT without UNTIL");
     emit(&gen, "jmp rt_halt");
 
     gen_functions(&gen);

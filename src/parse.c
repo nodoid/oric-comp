@@ -560,6 +560,57 @@ static Node *stmt_circle(void)
     return stmt;
 }
 
+static Node *stmt_curset(void)
+{
+    Node *stmt = node_new(S_CURSET, cur_line);
+    cur_pos++;
+    stmt->x = parse_expr();
+    if (!accept_punct(","))
+        fail(cur_line, "CURSET needs an X and a Y coordinate");
+    stmt->y = parse_expr();
+    if (accept_punct(","))
+        stmt->z = parse_expr();
+    return stmt;
+}
+
+static Node *stmt_curmov(void)
+{
+    Node *stmt = node_new(S_CURMOV, cur_line);
+    cur_pos++;
+    stmt->x = parse_expr();
+    if (!accept_punct(","))
+        fail(cur_line, "CURMOV needs an X and a Y coordinate");
+    stmt->y = parse_expr();
+    return stmt;
+}
+
+static Node *stmt_pattern(void)
+{
+    Node *stmt = node_new(S_PATTERN, cur_line);
+    cur_pos++;
+    stmt->x = parse_expr();
+    return stmt;
+}
+
+static Node *stmt_until(void)
+{
+    Node *stmt = node_new(S_UNTIL, cur_line);
+    cur_pos++;
+    stmt->x = parse_expr();
+    return stmt;
+}
+
+static Node *stmt_doke(void)
+{
+    Node *stmt = node_new(S_DOKE, cur_line);
+    cur_pos++;
+    stmt->x = parse_expr();
+    if (!accept_punct(","))
+        fail(cur_line, "DOKE needs an address and a value");
+    stmt->y = parse_expr();
+    return stmt;
+}
+
 static Node *stmt_def(void)
 {
     Node *stmt = node_new(S_DEF, cur_line);
@@ -611,9 +662,12 @@ static Node *stmt_fill(void)
 {
     Node *stmt = node_new(S_FILL, cur_line);
     cur_pos++;
+    /* FILL [pattern]: the interpreter's optional pattern byte, which is the
+       same as PATTERN before the fill. */
     if (peek(0) && (peek(0)->kind == TK_NUM || peek(0)->kind == TK_IDENT ||
-                    peek(0)->kind == TK_KW))
-        fail(cur_line, "FILL takes no arguments in this compiler");
+                    (peek(0)->kind == TK_PUNCT &&
+                     strcmp(peek(0)->text, "(") == 0)))
+        stmt->x = parse_expr();
     return stmt;
 }
 
@@ -693,6 +747,12 @@ static Node *parse_statement(void)
         if (strcmp(word, "PLOT") == 0) return stmt_plot();
         if (strcmp(word, "DRAW") == 0) return stmt_draw();
         if (strcmp(word, "CIRCLE") == 0) return stmt_circle();
+        if (strcmp(word, "CURSET") == 0) return stmt_curset();
+        if (strcmp(word, "CURMOV") == 0) return stmt_curmov();
+        if (strcmp(word, "PATTERN") == 0) return stmt_pattern();
+        if (strcmp(word, "REPEAT") == 0) return stmt_nullary(S_REPEAT);
+        if (strcmp(word, "UNTIL") == 0) return stmt_until();
+        if (strcmp(word, "DOKE") == 0) return stmt_doke();
         if (strcmp(word, "DEF") == 0) return stmt_def();
         if (strcmp(word, "INK") == 0) return stmt_ink();
         if (strcmp(word, "PAPER") == 0) return stmt_paper();

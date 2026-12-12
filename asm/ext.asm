@@ -29,8 +29,9 @@ rt_fillattr_ink:
         lda rt_ink
         rts
 
-; rt_fill: fill the HIRES bitmap with the current ink, or clear the text
-; screen when the program is in text mode.
+; rt_fill: fill the HIRES bitmap with the current ink and the pattern set by
+; PATTERN (all pixels when it was never used), or clear the text screen when
+; the program is in text mode.
 rt_fill:
         lda rt_mode
         bne rt_fill_hires
@@ -47,7 +48,7 @@ rt_fill_row:
         ldy #0
         sta (rt_ptr),y
         iny
-        lda #$FF
+        lda rt_pat
 rt_fill_bytes:
         sta (rt_ptr),y
         iny
