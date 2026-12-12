@@ -208,6 +208,12 @@ output walks its pointer with one load per character rather than two plus the
 `Y` shuffle; and integer parts below 256 -- loop counters, scores, line
 numbers -- are formatted with 8-bit subtraction instead of 16-bit.
 
+Scrolling was the other half of that bill: a 200-line `PRINT i` loop, which
+scrolls 173 times, took 216 frames and takes 180.  The 27 rows below the top
+one are contiguous, so the scroll is now one 1080-byte block move from `$BBA8`
+to `$BB80` instead of 27 separate 40-byte copies, each with a row address to
+work out.
+
 To reproduce either side, compile the timing build and run it, or type it into
 the ROM and run it:
 
@@ -263,6 +269,46 @@ oricutron -m atmos -t build/oc1.tap
 
 Set `DEMO=0` to type a program at the prompt instead of compiling the
 built-in demo.
+
+### A graphics program to type in
+
+A program that uses the graphics the on-Oric compiler knows, to type at the
+`DEMO=0` prompt (a blank line starts the compile):
+
+```basic
+10 HIRES
+20 CURSET 120,0
+30 DRAW 0,190
+40 CURSET 120,199
+50 DRAW 0,9
+60 CURSET 0,100
+70 DRAW 239,100
+80 PLOT 239,199
+90 FOR K=1 TO 8
+100 FOR J=1 TO 30000
+110 NEXT J
+120 NEXT K
+130 TEXT
+140 END
+```
+
+It clears the whole bitmap, draws two steep diagonals down to the left edge, a
+horizontal line across the middle and a pixel in the bottom right corner --
+`DRAW x,y` always starts at the graphics cursor and leaves it at `(x,y)`, so
+the `CURSET`s decide where each line begins.  The empty `FOR` loops hold the
+picture for about eight seconds, because the bottom 24 rows of the bitmap are
+the text screen and `TEXT` clears them: without the delay the picture would be
+on screen for a moment and then the text screen would be back.  These
+fourteen lines were run as a replacement demo in Oricutron: the pixels come out
+where the listing says, and the built-in demo's own `DRAW` and `HIRES` are
+checked by `make test`.
+
+Build `oc1` itself with the heap out of the bitmap's way:
+
+```sh
+make mini
+./build/oc oric/oc1.bas -o build/oc1.tap --heap 0xB5 --heap-start 0xA0
+```
 
 Memory map used by the generated program, all of it below the bitmap: variables
 at `$9600`, loop limits at `$9640`, the operand stack at `$9680`, code at

@@ -266,8 +266,9 @@ A parallel table of `(line, address)` pairs is pointed to by
 `PRINT` writes characters directly into text memory at
 `$BB80 + row*40 + column`, so no ROM call is needed. `rt_putc` masks the
 character with `$7F`, ORs in `rt_inv` (which `INVERSE` sets to `$80`), advances
-the cursor, wraps at 40 columns, and scrolls the screen up (27 rows of 40 bytes
-moved, last row blanked) at row 28.  The address is kept in `rt_scr` and stepped
+the cursor, wraps at 40 columns, and scrolls the screen up at row 28: the 1080
+bytes below the top row are contiguous, so that is one block copy from `$BBA8`
+to `$BB80` rather than 27 row copies, and then row 27 is blanked.  The address is kept in `rt_scr` and stepped
 one byte per character, rather than recomputed from the row table and the
 column; `rt_sync` re-derives it whenever something else moves the cursor
 (`newline`, `TAB`, `PRINT ,`, `CLS`, `CHAR`, `HIRES`).  That and walking strings

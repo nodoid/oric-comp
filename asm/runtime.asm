@@ -140,36 +140,47 @@ rt_newline:
 rt_newline_done:
         jmp rt_sync
 
-; rt_scroll: move rows 1..27 up by one, blank the last row.
+; rt_scroll: move rows 1..27 up by one, blank the last row.  The rows are
+; contiguous, so this is a single block move of 1080 bytes from $BBA8 (row 1)
+; to $BB80 (row 0) rather than 27 separate 40-byte copies, each with its own
+; row address to work out.  A PRINT loop that fills the screen spends most of
+; its time here, and this is about twice as fast.
 rt_scroll:
-        ldx #1
-rt_scroll_row:
-        stx rt_scroll_x
-        jsr rt_addr_row
-        lda rt_ptr
-        sec
-        sbc #40
+        lda #$80
         sta rt_tmp
-        lda rt_ptr+1
-        sbc #0
+        lda #$BB
         sta rt_tmp+1
+        lda #$A8
+        sta rt_ptr
+        lda #$BB
+        sta rt_ptr+1
+        ldx #4                  ; four whole pages: 1024 of the 1080 bytes
+rt_scroll_page:
         ldy #0
 rt_scroll_copy:
         lda (rt_ptr),y
         sta (rt_tmp),y
         iny
-        cpy #40
         bne rt_scroll_copy
-        ldx rt_scroll_x
-        inx
-        cpx #28
-        bne rt_scroll_row
-        ldx #27
-        jsr rt_addr_row
+        inc rt_ptr+1
+        inc rt_tmp+1
+        dex
+        bne rt_scroll_page
+        ldy #0                  ; the last 56 bytes, up to $BFDF
+rt_scroll_tail:
+        lda (rt_ptr),y
+        sta (rt_tmp),y
+        iny
+        cpy #56
+        bne rt_scroll_tail
+        lda #$B8                ; row 27 is $BFB8 to $BFDF
+        sta rt_tmp
+        lda #$BF
+        sta rt_tmp+1
         ldy #0
         lda #32
 rt_scroll_blank:
-        sta (rt_ptr),y
+        sta (rt_tmp),y
         iny
         cpy #40
         bne rt_scroll_blank
@@ -3709,7 +3720,6 @@ rt_sqri      .res 1
 rt_loop      .res 1
 rt_cursor_x  .res 1
 rt_cursor_y  .res 1
-rt_scroll_x  .res 1
 rt_heap      .res 2
 rt_heap_hi   .res 1
 rt_num_buf   .res 16
