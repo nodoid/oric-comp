@@ -313,7 +313,7 @@ AY registers and returns. Only the ROM's `$14`/`$15` scratch is borrowed, and
 the ROM routine saves the interrupt state, so calling them with interrupts off
 is safe.
 
-The runtime then waits for the sound -- about a fifth of a second for `PING`
+The runtime then waits for the sound -- about a tenth of a second for `PING`
 and `SHOOT`, a little longer for `EXPLODE` -- and mutes the channels before
 the next statement runs, which is the job the manuals do by hand with `WAIT 5`
 to `WAIT 8`. The effects are therefore blocking, like `SOUND`: `PING:SHOOT`
