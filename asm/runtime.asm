@@ -1345,9 +1345,9 @@ rt_print_num_go:
 ; ---------------------------------------------------------------------------
 
 ; rt_copy2 / rt_copy4: copy two or four bytes between the address pair in
-; rt_pair_table.  A holds the index of a four-byte entry (source, then
-; destination).  An inline copy costs twelve or thirteen bytes at every site;
-; the indexed call costs five, and most sites repeat a handful of pairs.
+; rt_pair_table at entry X.  An inline copy costs twelve or thirteen bytes at
+; every site; the indexed call costs five, and most sites repeat a handful of
+; pairs.
 rt_copy2:
         jsr rt_pair_src
         ldy #1
@@ -1368,36 +1368,18 @@ rt_copy4_loop:
         bpl rt_copy4_loop
         rts
 
-; rt_pair_src: A = index, leaves the source in rt_tmp and the destination in
-; rt_dst, and Y = 0.
+; rt_pair_src: X = entry, leaves that entry's source in rt_tmp and its
+; destination in rt_dst.  The table is four parallel byte arrays, so the entry
+; number indexes all four of them as it stands.
 rt_pair_src:
-        sta rt_tmp2
-        lda #0
-        sta rt_tmp2+1
-        asl rt_tmp2
-        rol rt_tmp2+1
-        asl rt_tmp2
-        rol rt_tmp2+1
-        clc
-        lda rt_tmp2
-        adc #<rt_pair_table
-        sta rt_src
-        lda rt_tmp2+1
-        adc #>rt_pair_table
-        sta rt_src+1
-        ldy #0
-        lda (rt_src),y
+        lda rt_pair_table,x
         sta rt_tmp
-        iny
-        lda (rt_src),y
+        lda rt_pair_srchi,x
         sta rt_tmp+1
-        iny
-        lda (rt_src),y
+        lda rt_pair_dst,x
         sta rt_dst
-        iny
-        lda (rt_src),y
+        lda rt_pair_dsthi,x
         sta rt_dst+1
-        ldy #0
         rts
 ; rt_fp_zero / rt_fp_one: the two constants nearly every expression wants.
 rt_fp_zero:
@@ -1414,16 +1396,17 @@ rt_fp_one:
         sta rt_ra+2
         rts
 
-; rt_const_ra: A holds the index of a four byte entry in rt_pair_table, and
-; that entry's bytes become rt_ra.
+; rt_const_ra: entry X of rt_pair_table holds four constant bytes, low byte
+; first, and they become rt_ra.
 rt_const_ra:
-        jsr rt_pair_src
-        ldy #3
-rt_const_ra_loop:
-        lda (rt_src),y
-        sta rt_ra,y
-        dey
-        bpl rt_const_ra_loop
+        lda rt_pair_table,x
+        sta rt_ra
+        lda rt_pair_srchi,x
+        sta rt_ra+1
+        lda rt_pair_dst,x
+        sta rt_ra+2
+        lda rt_pair_dsthi,x
+        sta rt_ra+3
         rts
 
 

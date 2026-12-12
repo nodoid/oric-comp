@@ -170,35 +170,38 @@ frame count.
 | stage | ROM BASIC (interpreted) | compiled with `oc` | speed-up |
 | --- | --- | --- | --- |
 | boot (+ typing the program) | 4.1 s | 4.0 s | — |
-| maze drawn (399 cells) | 154.8 s | 31.7 s | 4.9× |
-| planned route, 26 moves | 209.2 s | 46.2 s | **4.5×** |
-| the 25 moves after the first | 49.8 s | 13.9 s | 3.6× |
-| one game tick | 1.99 s | 0.56 s | 3.6× |
+| maze drawn (399 cells) | 154.8 s | 24.2 s | 6.4× |
+| planned route, 26 moves | 209.2 s | 35.8 s | **5.8×** |
+| the 25 moves after the first | 49.8 s | 11.1 s | 4.5× |
+| one game tick | 1.99 s | 0.44 s | 4.5× |
 
-So the compiled game completes the same planned route in **46.2 s where the
-interpreted BASIC takes 209.2 s** — about four and a half times faster — and a
-single move costs 0.56 s instead of 2 s. The interpreted side is slow enough
-that the route takes over three minutes of Oric time, which is why the same
-game is not playable as plain BASIC.
+So the compiled game completes the same planned route in **35.8 s where the
+interpreted BASIC takes 209.2 s** — nearly six times faster — and a single move
+costs 0.44 s instead of 2 s. The interpreted side is slow enough that the route
+takes over three minutes of Oric time, which is why the same game is not
+playable as plain BASIC.
 
-The compiled column was re-measured for this commit (1587 frames to the end of
-the maze, 2310 to the end of the route), and it is about twice as slow as the
-first measurement of this unchanged source, which read 14.3 s and 22.6 s and
-was nine times faster than the interpreter. That is the price of the image
-work described below: copy sites and constants now go through `rt_pair_table`,
-five bytes a statement instead of an inline copy loop. The 400 iteration
-`POKE`/add loop shows a smaller dose of the same effect.
+The compiled column was re-measured twice for this commit (1211 frames to the
+end of the maze, 1789 to the end of the route). The table above is the second
+run: the first build with the five-byte copy sites went through
+`rt_pair_table` as a packed run of four-byte records, which needed the site's
+index scaled by four before anything was copied, and that build read 2310
+frames — twice the original measurement of this unchanged source. Splitting
+the table into four parallel byte arrays indexed by X removed the scaling and
+shortened the fetch, which bought back about a third of the loss and made the
+image slightly smaller as well (21,006 to 20,978 bytes). What is left of the
+gap is the five-byte call itself, which is the price of the image.
 
 The smaller fixed workload used earlier in this README, a 400 iteration
-`POKE`/add loop, measures 245 frames (4.90 s) interpreted and 30 frames
-(0.60 s) compiled in the same emulator: **8.2×**.
+`POKE`/add loop, measures 245 frames (4.90 s) interpreted and 23 frames
+(0.46 s) compiled in the same emulator: **10.7×**.
 
 To reproduce either side, compile the timing build and run it, or type it into
 the ROM and run it:
 
 ```sh
 ./build/oc examples/basic/pacman.bas -o build/pac-route.tap
-oricutron -m atmos -t build/pac-route.tap        # compiled, ~46 s of Oric time
+oricutron -m atmos -t build/pac-route.tap        # compiled, ~36 s of Oric time
 ```
 
 The same file runs unchanged in the Oric's own BASIC: type it in at the `READY`

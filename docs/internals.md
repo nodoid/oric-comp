@@ -400,11 +400,18 @@ used by `LEN`, `MID$`, `LEFT$` and `RIGHT$`), so a long literal reports its
 real length and can be sliced past the 255th character; only the result of a
 slice is clamped to 255 bytes, because `rt_alloc` takes its count in `X`.
 Payload
-copies are why the image is this small: `oc` emits `LDA #<index>`/`JSR
-rt_copy2` or `rt_copy4` (five bytes) instead of a twelve or thirteen byte inline
-copy loop, and constants take the same route through `rt_fp_zero`, `rt_fp_one`
-and `rt_const_ra`, with `rt_pair_table` holding both address pairs and four-byte
+copies are why the image is this small: `oc` emits `LDX #index`/`JSR rt_copy2`
+or `rt_copy4` (five bytes) instead of a twelve or thirteen byte inline copy
+loop, and constants take the same route through `rt_fp_zero`, `rt_fp_one` and
+`rt_const_ra`, with `rt_pair_table` holding both address pairs and four-byte
 values, deduplicated per program by `gen.c`.
+
+The table is four parallel byte arrays (source low, source high, destination
+low, destination high), not a packed run of four-byte records: the site's entry
+number indexes all four with X as it stands, where a packed table had to be
+scaled by four first.  That scaling, two shifts, two rotates and a carry chain
+per call, cost about as much as the copy it was setting up, and unpacking it is
+what made the game about a third faster again with a slightly smaller image.
 
 What limits a program now is size, not strings: `oc1` compiles at most 100 lines
 (`DIM S$(100)`, and a 101st stops with `?BS`; the `LN`/`AD` tables cost ten

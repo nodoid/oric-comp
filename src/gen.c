@@ -225,11 +225,12 @@ static void copy_mem(Gen *gen, const char *source, const char *dest, int count)
 {
     int i, index;
     /* Two and four byte payload copies go through rt_copy2/rt_copy4: the
-       address pair lives in rt_pair_table and the site loads its index. */
+       address pair lives in rt_pair_table and the site loads its index into
+       X, which indexes the table's parallel arrays without scaling. */
     if (count == 2 || count == 4) {
         index = pair_index(gen, source, dest);
         if (index >= 0) {
-            emit(gen, "lda #%d", index);
+            emit(gen, "ldx #%d", index);
             emit(gen, "jsr rt_copy%d", count);
             return;
         }
@@ -268,7 +269,7 @@ static void load_fp(Gen *gen, double value)
        three byte and non-trivial constants of the program. */
     index = const_index(gen, word);
     if (index >= 0) {
-        emit(gen, "lda #%d", index);
+        emit(gen, "ldx #%d", index);
         emit(gen, "jsr rt_const_ra");
         return;
     }
@@ -1935,19 +1936,32 @@ static void emit_generated_data(Gen *gen)
         raw(gen, buffer);
     }
     raw(gen, "        .word $FFFF");
-    raw(gen, "rt_pair_table:");
-    if (gen->npairs == 0)
-        raw(gen, "        .word 0,0");
-    for (i = 0; i < gen->npairs; i++) {
-        char buffer[512];
-        if (gen->pairs[i].is_const)
-            snprintf(buffer, sizeof(buffer), "        .byte $%02X,$%02X,$%02X,$%02X",
-                     gen->pairs[i].bytes[0], gen->pairs[i].bytes[1],
-                     gen->pairs[i].bytes[2], gen->pairs[i].bytes[3]);
-        else
-            snprintf(buffer, sizeof(buffer), "        .word %s,%s",
-                     gen->pairs[i].src, gen->pairs[i].dst);
-        raw(gen, buffer);
+    /* Four parallel byte arrays rather than a packed table of four byte
+       records: the site's entry number then indexes them with X directly,
+       where the packed layout needed it scaled by four first. */
+    {
+        static const char *arrays[4] = {
+            "rt_pair_table:", "rt_pair_srchi:", "rt_pair_dst:",
+            "rt_pair_dsthi:"
+        };
+        int n = gen->npairs ? gen->npairs : 1;
+        int k;
+        for (k = 0; k < 4; k++) {
+            raw(gen, arrays[k]);
+            for (i = 0; i < n; i++) {
+                char buffer[512];
+                if (i >= gen->npairs)
+                    snprintf(buffer, sizeof(buffer), "        .byte 0");
+                else if (gen->pairs[i].is_const)
+                    snprintf(buffer, sizeof(buffer), "        .byte $%02X",
+                             gen->pairs[i].bytes[k]);
+                else
+                    snprintf(buffer, sizeof(buffer), "        .byte %c%s",
+                             (k % 2) ? '>' : '<',
+                             k < 2 ? gen->pairs[i].src : gen->pairs[i].dst);
+                raw(gen, buffer);
+            }
+        }
     }
 
     raw(gen, "heap_start:");
