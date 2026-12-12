@@ -1968,7 +1968,7 @@ static void emit_generated_data(Gen *gen)
     raw(gen, "");
 }
 
-Buf *generate(Program *program, int hires, int heap_hi)
+Buf *generate(Program *program, int hires, int heap_hi, int heap_lo)
 {
     Gen gen;
     int i, j;
@@ -1982,9 +1982,18 @@ Buf *generate(Program *program, int hires, int heap_hi)
     emit(&gen, "cld");
     emit(&gen, "ldx #$FF");
     emit(&gen, "txs");
-    emit(&gen, "lda #<heap_start");
-    emit(&gen, "sta rt_heap");
-    emit(&gen, "lda #>heap_start");
+    /* The heap starts at the end of the image, unless the program asks for a
+       higher start with --heap-start: oc1 keeps its own heap above the bitmap
+       ($A000) because the code it compiles has to live below it. */
+    if (heap_lo < 0) {
+        emit(&gen, "lda #<heap_start");
+        emit(&gen, "sta rt_heap");
+        emit(&gen, "lda #>heap_start");
+    } else {
+        emit(&gen, "lda #$00");
+        emit(&gen, "sta rt_heap");
+        emit(&gen, "lda #$%02X", heap_lo);
+    }
     emit(&gen, "sta rt_heap+1");
     /* The heap may grow to the screen ($BB80) in text mode, but only to the
        bitmap ($A000) when HIRES is used, and a program that keeps its own data

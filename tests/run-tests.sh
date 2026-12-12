@@ -35,14 +35,25 @@ done
 for f in examples/*.bas tests/*.bas oric/*.bas; do
     name=$(basename "$f" .bas)
     heap=""
-    # oc1 puts its generated code at $B580, so its heap must stop below that.
-    [ "$name" = oc1 ] && heap="--heap 0xB5"
+    # oc1 writes the code it compiles below the bitmap (from $96C0), so its own
+    # heap lives above the bitmap instead: $A000 up to $B500.
+    [ "$name" = oc1 ] && heap="--heap 0xB5 --heap-start 0xA0"
     if "$OC" "$f" -o "$tmp/$name.tap" $heap > "$tmp/$name.log" 2>&1; then
         [ -s "$tmp/$name.tap" ] || fail "$name produced an empty tape"
     else
         fail "$f did not compile: $(cat "$tmp/$name.log")"
     fi
 done
+
+# oc1's own image has to stop below the variables of the program it compiles
+# ($9600); the compiler and its output share RAM, so this is the one number that
+# would silently break the layout if the compiler grew again.
+end=$(sed -n 's/.*load\/run at \$0500-\$\([0-9A-F]*\).*/\1/p' "$tmp/oc1.log")
+if [ -z "$end" ]; then
+    fail "oc1: no load address in the compiler log"
+elif [ $((0x$end)) -ge $((0x9600)) ]; then
+    fail "oc1: the image ends at \$$end, past the generated variables at \$9600"
+fi
 
 # --- REPEAT and UNTIL must match -------------------------------------------
 printf '10 UNTIL 1\n' > "$tmp/until.bas"
@@ -71,6 +82,14 @@ if "$OC" "$tmp/big.bas" -o "$tmp/big.tap" > "$tmp/big.log" 2>&1; then
     fail "an oversized HIRES program was accepted"
 elif ! grep -q "too large for HIRES" "$tmp/big.log"; then
     fail "oversized HIRES: unexpected error: $(cat "$tmp/big.log")"
+fi
+
+# --- --heap-start has to sit below the --heap ceiling ----------------------
+if "$OC" "$tmp/big.bas" -o "$tmp/hs.tap" --heap 0xB5 --heap-start 0xC0 \
+    > "$tmp/hs.log" 2>&1; then
+    fail "a heap starting above its ceiling was accepted"
+elif ! grep -q "must be below" "$tmp/hs.log"; then
+    fail "--heap-start/--heap: unexpected error: $(cat "$tmp/hs.log")"
 fi
 
 # --- screen checks on Oricutron --------------------------------------------
@@ -131,29 +150,37 @@ else
     # 2<3;7=7, 4>9, FOR I=1 TO 5 STEP 2:PRINT I:NEXT I) and the generated
     # program prints 14, 5, 1, 11, 0, 1, 3 and 5, one per line -- the 11 and
     # the 1 3 5 also cover `;`, `:` and a stepped loop.
-    # The frame budget is generous: oc1 compiles the demo in about 390 frames
-    # now that payload copies go through rt_copy2/rt_copy4.
-    run_screen oric/oc1.bas 450 "1451110135"
+    # The frame budget is generous: oc1 compiles the demo in about 600 frames.
+    run_screen oric/oc1.bas 800 "1451110135"
 
-    # The demo's second line, 70 PING:SHOOT:ZAP:EXPLODE, prints nothing, so read
+    # The demo's last line, 70 PING:SHOOT:ZAP:EXPLODE, prints nothing, so read
     # back the code oc1 generated for it: the four ROM JSRs, in source order,
-    # back to back at $B580.  The same snapshot covers the bitmap, where the
-    # demo's first line leaves three pixels: PLOT 10,10 at row 10 byte 1,
-    # CURSET 30,20 + CURMOV 5,0 + PLOT at row 20 byte 5 (x=35, mask $01).
-    ( cd "${EMU_DIR:-.}" && SDL_AUDIODRIVER=dummy ORIC_WARP=1 ORIC_DUMP=600 \
-        ORIC_SNAP="40960,7900,$tmp/oc1mem.bin" ORIC_EXIT=1 \
+    # back to back in the code area at $96C0.  The same snapshot covers the
+    # bitmap, where the demo's first line leaves its marks: DRAW 12,0 fills row
+    # 0 bytes 0 and 1 and pixels 12 of byte 2; PLOT 10,10 sets row 10 byte 1;
+    # CURSET 30,20 + CURMOV 5,0 + PLOT sets row 20 byte 5 (x=35, mask $01);
+    # and PLOT 0,150 proves the canvas is the whole 200 rows, not 136.
+    # Offsets are relative to $9600, the base of the generated variables.
+    ( cd "${EMU_DIR:-.}" && SDL_AUDIODRIVER=dummy ORIC_WARP=1 ORIC_DUMP=800 \
+        ORIC_SNAP="38400,10752,$tmp/oc1mem.bin" ORIC_EXIT=1 \
         ORIC_RUN="$tmp/oc1.tap" \
         perl -e 'alarm 120; exec @ARGV' "$EMU" -m atmos -R soft ) > /dev/null 2>&1
     if [ -f "$tmp/oc1mem.bin" ]; then
-        codes=$(od -An -tx1 -j5504 -N960 "$tmp/oc1mem.bin" | tr -d ' \n')
+        codes=$(od -An -tx1 -j256 -N1344 "$tmp/oc1mem.bin" | tr -d ' \n')
         case $codes in
             *209ffa20b5fa20e1fa20cbfa*) ;;
             *) fail "oc1: the demo's effect line is not the four ROM JSRs" ;;
         esac
-        byte=$(od -An -tx1 -j401 -N1 "$tmp/oc1mem.bin" | tr -d ' ')
-        [ "$byte" = "42" ] || fail "oc1: PLOT 10,10 left '$byte', expected 42"
-        byte=$(od -An -tx1 -j805 -N1 "$tmp/oc1mem.bin" | tr -d ' ')
-        [ "$byte" = "41" ] || fail "oc1: CURSET/CURMOV/PLOT left '$byte', expected 41"
+        for want in "2560:7f:DRAW 12,0 left" "2561:7f:DRAW 12,0 left" \
+                    "2562:60:DRAW 12,0 left" "2961:42:PLOT 10,10 left" \
+                    "3365:41:CURSET/CURMOV/PLOT left" "8560:60:PLOT 0,150 left"; do
+            off=${want%%:*}
+            rest=${want#*:}
+            want_byte=${rest%%:*}
+            what=${rest#*:}
+            byte=$(od -An -tx1 -j$off -N1 "$tmp/oc1mem.bin" | tr -d ' ')
+            [ "$byte" = "$want_byte" ] || fail "oc1: $what '$byte', expected $want_byte"
+        done
     else
         fail "oc1: no memory snapshot"
     fi

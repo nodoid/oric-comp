@@ -28,6 +28,7 @@ rt_src  = $FE
 rt_bufp = $E8
 rt_data_ptr = $EA
 rt_pixptr = $E6
+rt_scr  = $EC
 
 rt_screen   = $BB80
 ; Default heap ceiling high byte; the compiler stub sets rt_heap_hi for each
@@ -49,6 +50,10 @@ rt_init:
         sta rt_for_sp
         sta rt_gosub_sp
         sta rt_inv
+        lda #<$BB80
+        sta rt_scr
+        lda #>$BB80
+        sta rt_scr+1
         lda #$A5
         sta rt_rnd_seed
         lda #$3C
@@ -82,25 +87,36 @@ rt_addr_row:
         sta rt_ptr+1
         rts
 
-; rt_putc: A = character. Writes at the cursor and advances it.
-rt_putc:
-        pha
-        and #$7F
-        pha
+; rt_sync: rt_scr = the screen address of the cursor.  rt_putc keeps rt_scr
+; stepped as it writes, so this only has to run when the cursor is moved by
+; something other than a character: newline, tab, comma, cls, char, hires.
+rt_sync:
         lda rt_cursor_y
         tax
         jsr rt_addr_row
         lda rt_cursor_x
         clc
         adc rt_ptr
-        sta rt_ptr
+        sta rt_scr
         lda rt_ptr+1
         adc #0
-        sta rt_ptr+1
-        pla
+        sta rt_scr+1
+        rts
+
+; rt_putc: A = character. Writes at the cursor and advances it.  The screen
+; pointer is kept in rt_scr and stepped here, which is what a PRINT of a long
+; line spends most of its time in: working out row*40+col for every character
+; was about half of the cost of writing it.
+rt_putc:
+        pha
+        and #$7F
         ora rt_inv
         ldy #0
-        sta (rt_ptr),y
+        sta (rt_scr),y
+        inc rt_scr
+        bne rt_putc_nc
+        inc rt_scr+1
+rt_putc_nc:
         inc rt_cursor_x
         lda rt_cursor_x
         cmp #40
@@ -122,7 +138,7 @@ rt_newline:
         lda #27
         sta rt_cursor_y
 rt_newline_done:
-        rts
+        jmp rt_sync
 
 ; rt_scroll: move rows 1..27 up by one, blank the last row.
 rt_scroll:
@@ -194,29 +210,37 @@ rt_cls_tail:
         sta rt_cursor_x
         sta rt_cursor_y
         sta rt_mode
+        lda #<$BB80
+        sta rt_scr
+        lda #>$BB80
+        sta rt_scr+1
         ; Video mode attribute: 24-27 select TEXT, 28-31 select HIRES, and
         ; $1A is text at 50Hz, the speed of a PAL Atmos.
         lda #$1A
         sta $BFDF
         rts
 
-; rt_print_str: print the NUL terminated string at rt_sa.
+; rt_print_str: print the NUL terminated string at rt_sa.  The walk uses
+; rt_ptr2 rather than Y, because rt_putc uses Y itself; that is one load per
+; character instead of two plus the Y shuffle.  It must not use rt_ptr, which
+; a line wrap overwrites when rt_putc re-syncs the screen pointer.
 rt_print_str:
         lda rt_sa
         ora rt_sa+1
         beq rt_print_str_done
+        lda rt_sa
+        sta rt_ptr2
+        lda rt_sa+1
+        sta rt_ptr2+1
         ldy #0
 rt_print_str_loop:
-        lda (rt_sa),y
+        lda (rt_ptr2),y
         beq rt_print_str_done
-        tya
-        pha
-        lda (rt_sa),y
         jsr rt_putc
-        pla
-        tay
-        iny
+        inc rt_ptr2
         bne rt_print_str_loop
+        inc rt_ptr2+1
+        jmp rt_print_str_loop
 rt_print_str_done:
         rts
 
@@ -249,11 +273,11 @@ rt_print_tab:
         cmp #40
         bcs rt_tab_far
         sta rt_cursor_x
-        rts
+        jmp rt_sync
 rt_tab_far:
         lda #39
         sta rt_cursor_x
-        rts
+        jmp rt_sync
 
 ; rt_print_comma: advance to the next 8 column print zone.
 rt_print_comma:
@@ -263,10 +287,10 @@ rt_print_comma:
         and #$F8
         sta rt_cursor_x
         cmp #40
-        bcc rt_comma_done
-        jsr rt_newline
+        bcs rt_comma_done
+        jmp rt_sync
 rt_comma_done:
-        rts
+        jmp rt_newline
 
 ; ---------------------------------------------------------------------------
 ; Fixed point arithmetic.  rt_ra is the accumulator, rt_rb the operand.
@@ -1202,8 +1226,13 @@ rt_buf_putc:
 rt_buf_putc_done:
         rts
 
-; print the integer part in rt_ia, suppressing leading zeros
+; print the integer part in rt_ia, suppressing leading zeros.  Integer parts
+; below 256, which is most loop counters, scores and line numbers, take the
+; byte-wide path: the same repeated subtraction, but 8 bit and so about half
+; the cost of the 16 bit one.
 rt_fmt_int:
+        lda rt_ia+1
+        beq rt_fmt_int8
         ldx #0
 rt_fmt_digit_loop:
         lda rt_pow10,x
@@ -1251,6 +1280,44 @@ rt_fmt_next_digit:
         lda #'0'
         jsr rt_buf_putc
 rt_fmt_int_done:
+        rts
+
+; rt_fmt_int8: the integer part of a value below 256, in rt_ia.
+rt_fmt_int8:
+        ldx #0
+rt_fmt_int8_loop:
+        lda rt_pow8,x
+        sta rt_tmp2
+        lda #0
+        sta rt_digit
+rt_fmt_int8_sub:
+        lda rt_ia
+        cmp rt_tmp2
+        bcc rt_fmt_int8_done
+        sbc rt_tmp2
+        sta rt_ia
+        inc rt_digit
+        jmp rt_fmt_int8_sub
+rt_fmt_int8_done:
+        lda rt_digit
+        bne rt_fmt_int8_show
+        lda rt_leading
+        beq rt_fmt_int8_next
+rt_fmt_int8_show:
+        lda rt_digit
+        ora #$30
+        jsr rt_buf_putc
+        lda #1
+        sta rt_leading
+rt_fmt_int8_next:
+        inx
+        cpx #3
+        bne rt_fmt_int8_loop
+        lda rt_leading
+        bne rt_fmt_int8_exit
+        lda #'0'
+        jsr rt_buf_putc
+rt_fmt_int8_exit:
         rts
 
 ; print up to four fraction digits, trimming trailing zeros
@@ -2800,6 +2867,7 @@ rt_il_back:
         lda rt_cursor_x
         beq rt_il_loop
         dec rt_cursor_x
+        jsr rt_sync
         lda #32
         jsr rt_putc
         jmp rt_il_loop
@@ -2969,6 +3037,7 @@ rt_char_pos:
         sta rt_cursor_x
         lda rt_ia2
         sta rt_cursor_y
+        jsr rt_sync
         lda rt_scratch
         jmp rt_putc
 rt_char_pos_done:
@@ -2998,7 +3067,7 @@ rt_hires:
         sta rt_cursor_x
         lda #25
         sta rt_cursor_y
-        rts
+        jmp rt_sync
 
 rt_hires_clear:
         lda #$00
@@ -3673,6 +3742,8 @@ rt_rows:
         .word 960,1000,1040,1080
 rt_pow10:
         .word 10000,1000,100,10,1
+rt_pow8:
+        .byte 100,10,1
 
 ; Keyboard, INPUT and graphics workspace.
 rt_mode     .res 1

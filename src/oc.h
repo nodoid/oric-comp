@@ -180,7 +180,7 @@ typedef struct {
 Program parse(Source *src);
 
 /* -- code generation ---------------------------------------------------- */
-Buf *generate(Program *program, int hires, int heap_hi);
+Buf *generate(Program *program, int hires, int heap_hi, int heap_lo);
 
 /* -- assembler and tape ------------------------------------------------- */
 typedef struct {

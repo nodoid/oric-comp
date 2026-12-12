@@ -1,10 +1,11 @@
 ; ---------------------------------------------------------------------------
 ; mini - the helper library for programs compiled by the on-Oric compiler
 ;
-; The on-Oric compiler (oric/oc1.bas) copies these bytes to $9A00 and emits
-; calls into them, so the code it produces needs no runtime of its own.
-; Values are signed 16 bit integers in m_acc; the left operand of a binary
-; operation is in m_tmp.  Text output goes to the Oric text screen at $BB80.
+; The on-Oric compiler (oric/oc1.bas) copies these bytes to the top of the
+; space below the bitmap and emits calls into them, so the code it produces
+; needs no runtime of its own.  Values are signed 16 bit integers in m_acc;
+; the left operand of a binary operation is in m_tmp.  Text output goes to the
+; Oric text screen at $BB80.
 ;
 ; Zero page (the ROM is not used, so its workspace is free):
 ;   m_acc  $10  accumulator / right operand
@@ -31,6 +32,24 @@ m_res  = $1D
 m_buf  = $1F
 m_gx   = $25
 m_gy   = $27
+; mini_draw's working set; nothing else uses $29 upwards.
+m_x1   = $29
+m_y1   = $2B
+m_dx   = $2D
+m_dy   = $2F
+m_er   = $31
+m_e2   = $33
+m_sx   = $35
+m_sy   = $37
+m_dbuf = $39
+
+; ---------------------------------------------------------------------------
+; mini_call: call the address the generated code has just put in m_tmp.  An
+; indirect JMP is the only way to call a computed address, so CALL sites are a
+; JSR here rather than to a fixed trampoline in RAM.
+; ---------------------------------------------------------------------------
+mini_call:
+        jmp (m_tmp)
 
 ; ---------------------------------------------------------------------------
 ; mini_cls: clear the text screen and home the cursor.
@@ -272,15 +291,14 @@ mul_skip:
 ; text routines: x is in m_tmp and y in m_acc, both 16 bit signed integers.
 ; ---------------------------------------------------------------------------
 
-; mini_hires: clear the part of the bitmap the compiled program does not need
-; and select HIRES.  The program and this library live in the bottom of the
-; bitmap ($B540 upwards), so the canvas is its top 136 rows.
+; mini_hires: clear the whole bitmap ($A000 to $BF3F) and select HIRES.  The
+; program and this library live below $A000, so all 200 rows are the canvas.
 mini_hires:
         lda #0
         sta m_ptr
         lda #$A0
         sta m_ptr+1
-        ldx #21
+        ldx #31
         ldy #0
         tya
 hires_page:
@@ -352,7 +370,7 @@ mini_plot:
         lda m_acc+1
         bne plot_done
         lda m_acc
-        cmp #136
+        cmp #200
         bcs plot_done
         lda m_tmp+1
         bne plot_done
@@ -400,6 +418,173 @@ plot_done:
 
 plot_mask:
         .byte $20,$10,$08,$04,$02,$01
+
+; ---------------------------------------------------------------------------
+; mini_draw: draw a line from the graphics cursor to (x in m_tmp, y in m_acc)
+; and leave the cursor at the end of it.  Eight-way Bresenham over 16 bit
+; signed deltas; a line whose ends are more than 255 pixels apart in either
+; direction is ignored, which is further than the canvas is wide.
+; ---------------------------------------------------------------------------
+mini_draw:
+        lda m_tmp
+        sta m_x1
+        lda m_tmp+1
+        sta m_x1+1
+        lda m_acc
+        sta m_y1
+        lda m_acc+1
+        sta m_y1+1
+        sec
+        lda m_x1
+        sbc m_gx
+        sta m_dx
+        lda m_x1+1
+        sbc m_gx+1
+        sta m_dx+1
+        lda #1
+        sta m_sx
+        lda #0
+        sta m_sx+1
+        lda m_dx+1
+        bpl draw_dx_pos
+        lda #$FF
+        sta m_sx
+        sta m_sx+1
+        jsr draw_neg_dx
+draw_dx_pos:
+        lda m_dx+1
+        bne draw_done
+        sec
+        lda m_y1
+        sbc m_gy
+        sta m_dy
+        lda m_y1+1
+        sbc m_gy+1
+        sta m_dy+1
+        lda #1
+        sta m_sy
+        lda #0
+        sta m_sy+1
+        lda m_dy+1
+        bpl draw_dy_pos
+        lda #$FF
+        sta m_sy
+        sta m_sy+1
+        jsr draw_neg_dy
+draw_dy_pos:
+        lda m_dy+1
+        bne draw_done
+        ; err = dx - dy
+        sec
+        lda m_dx
+        sbc m_dy
+        sta m_er
+        lda m_dx+1
+        sbc m_dy+1
+        sta m_er+1
+draw_loop:
+        lda m_gx
+        sta m_tmp
+        lda m_gx+1
+        sta m_tmp+1
+        lda m_gy
+        sta m_acc
+        lda m_gy+1
+        sta m_acc+1
+        jsr mini_plot
+        lda m_gx
+        cmp m_x1
+        bne draw_step
+        lda m_gx+1
+        cmp m_x1+1
+        bne draw_step
+        lda m_gy
+        cmp m_y1
+        bne draw_step
+        lda m_gy+1
+        cmp m_y1+1
+        beq draw_done
+draw_step:
+        ; e2 = 2*err
+        lda m_er
+        sta m_e2
+        lda m_er+1
+        sta m_e2+1
+        asl m_e2
+        rol m_e2+1
+        ; e2 >= -dy: err -= dy and step x
+        clc
+        lda m_e2
+        adc m_dy
+        lda m_e2+1
+        adc #0
+        bmi draw_step_y
+        sec
+        lda m_er
+        sbc m_dy
+        sta m_er
+        lda m_er+1
+        sbc m_dy+1
+        sta m_er+1
+        clc
+        lda m_gx
+        adc m_sx
+        sta m_gx
+        lda m_gx+1
+        adc m_sx+1
+        sta m_gx+1
+draw_step_y:
+        ; e2 <= dx: err += dx and step y.  The test is a 16 bit signed
+        ; subtraction, so both bytes have to be looked at, not just the high
+        ; one: 24 - 12 is 12 with a zero high byte and used to count as equal.
+        sec
+        lda m_e2
+        sbc m_dx
+        sta m_dbuf
+        lda m_e2+1
+        sbc m_dx+1
+        bmi draw_y_step
+        ora m_dbuf
+        beq draw_y_step
+        jmp draw_loop
+draw_y_step:
+        clc
+        lda m_er
+        adc m_dx
+        sta m_er
+        lda m_er+1
+        adc m_dx+1
+        sta m_er+1
+        clc
+        lda m_gy
+        adc m_sy
+        sta m_gy
+        lda m_gy+1
+        adc m_sy+1
+        sta m_gy+1
+        jmp draw_loop
+draw_done:
+        rts
+
+draw_neg_dx:
+        sec
+        lda #0
+        sbc m_dx
+        sta m_dx
+        lda #0
+        sbc m_dx+1
+        sta m_dx+1
+        rts
+
+draw_neg_dy:
+        sec
+        lda #0
+        sbc m_dy
+        sta m_dy
+        lda #0
+        sbc m_dy+1
+        sta m_dy+1
+        rts
 
 ; mini_text: back to the text screen, cleared.
 mini_text:

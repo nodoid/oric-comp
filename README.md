@@ -43,11 +43,13 @@ make test            # compiles every example and checks the error paths
 ./build/oc examples/hello.bas -o build/hello.tap --asm build/hello.asm
 ```
 
-The string heap stops at `$A000` for a program that uses `HIRES` (so the
-bitmap is never overwritten) and at `$BB00` otherwise. A program that keeps
-its own data in high memory can lower the ceiling with `--heap HH`, the high
-byte of the first address it must not touch: `oc1` is built with
-`--heap 0xB5` because it writes generated code at `$B580`.
+The string heap starts at the end of the program and stops at `$A000` for a
+program that uses `HIRES` (so the bitmap is never overwritten) and at `$BB00`
+otherwise. A program that keeps its own data in high memory can lower the
+ceiling with `--heap HH`, the high byte of the first address it must not touch,
+and raise the starting point with `--heap-start HH`: `oc1` is built with
+`--heap 0xB5 --heap-start 0xA0` because it writes the code it compiles below
+the bitmap and needs its own heap out of the way, above it.
 
 ### Running in Oricutron
 
@@ -196,6 +198,16 @@ The smaller fixed workload used earlier in this README, a 400 iteration
 `POKE`/add loop, measures 245 frames (4.90 s) interpreted and 23 frames
 (0.46 s) compiled in the same emulator: **10.7×**.
 
+Text output was the other thing a program spends its time on, so it was
+measured too: 200 `PRINT i;` items (`;` so the screen does not scroll, which
+would swamp the result) took 24 frames and now take 17, and 200 five-digit
+`PRINT 12345;` items 40 frames and now 33.  Three changes did that: the
+runtime keeps the cursor's screen address in zero page and steps it as it
+writes, instead of working out `row*40+column` for every character; string
+output walks its pointer with one load per character rather than two plus the
+`Y` shuffle; and integer parts below 256 -- loop counters, scores, line
+numbers -- are formatted with 8-bit subtraction instead of 16-bit.
+
 To reproduce either side, compile the timing build and run it, or type it into
 the ROM and run it:
 
@@ -236,40 +248,40 @@ and numbers (with `;` between items), `:` statement separators, `IF/THEN`,
 `GOTO`, `GOSUB`/`RETURN`, `FOR`/`NEXT`/`STEP`, `POKE`,
 `PEEK`, `CALL`, `CLS`, `END`, `REM`, the ROM sound effects `ZAP`, `PING`,
 `SHOOT` and `EXPLODE`, and the graphics statements `HIRES`, `TEXT`, `PLOT`
-(with or without `x,y`), `CURSET` and `CURMOV`, with a shunting-yard expression
-compiler and a patch list for forward references. The code it produces calls
-the small helper library in [`asm/mini.asm`](asm/mini.asm) (assembled and
-poked in at `$B940`), so `make mini` must have been run once.  The four ROM
-effects are emitted as plain `JSR`s, without the wait wrapper `oc` adds, so a
-program it compiles plays them straight after each other.
+(with or without `x,y`), `DRAW`, `CURSET` and `CURMOV`, with a shunting-yard
+expression compiler and a patch list for forward references. The code it
+produces calls the small helper library in [`asm/mini.asm`](asm/mini.asm)
+(assembled and poked in at `$9C00`), so `make mini` must have been run once.
+The four ROM effects are emitted as plain `JSR`s, without the wait wrapper `oc`
+adds, so a program it compiles plays them straight after each other.
 
 ```sh
 make mini                                         # the helper library
-./build/oc oric/oc1.bas -o build/oc1.tap --heap 0xB5
+./build/oc oric/oc1.bas -o build/oc1.tap --heap 0xB5 --heap-start 0xA0
 oricutron -m atmos -t build/oc1.tap
 ```
 
 Set `DEMO=0` to type a program at the prompt instead of compiling the
 built-in demo.
 
-Memory map used by the generated program: code at `$B580`, helper library at
-`$B940`, strings growing down from `$B940` towards the code, variables at
-`$B500`, loop limits at `$B520` and the operand stack at `$B540`.  The compiler
-is built with `--heap 0xB5` so its own string heap stops at `$B500` instead of
-overrunning the code it is generating.
+Memory map used by the generated program, all of it below the bitmap: variables
+at `$9600`, loop limits at `$9640`, the operand stack at `$9680`, code at
+`$96C0`, and the helper library poked at `$9C00` with string literals growing
+down towards the code.  The compiler itself is loaded at `$0500` and ends below
+`$9600`; its own string heap starts at `$A000`, above the bitmap, because the
+bitmap is only needed once compiling is finished.  That is what `--heap-start`
+is for: `oc1` is built with `--heap 0xB5 --heap-start 0xA0`.
 
-`HIRES` clears `$A000` to `$B53F` and the compiled program draws there: the
-rest of the bitmap holds the generated code, the helper library, the trampoline
-at `$BB70` and the operand stack, so `PLOT` refuses a row of 136 or more.  That
-is the one visible compromise of fitting graphics into the same RAM, and it is
-why `TEXT` exists to get back to the text screen without reloading.  It also closes the generated code with an `RTS`,
-so a program that does not reach an `END` returns to the `CALL` instead of
-running on into the RAM above the code.
+`HIRES` therefore clears the whole bitmap, `$A000` to `$BF3F`, and the compiled
+program draws on all 240 x 200 pixels.  `TEXT` gets back to the text screen
+without reloading, and the generated code closes with an `RTS`, so a program
+that does not reach an `END` returns to the `CALL` instead of running on into
+the RAM above the code.
 
 ### Status: it runs
 
 `oc1` compiles its built-in demo (eight lines of BASIC held in `DATA`), emits
-them at `$B580` and `CALL`s them, and the generated program prints `14`, `5`,
+them at `$96C0` and `CALL`s them, and the generated program prints `14`, `5`,
 `1`, `11`, `0`, `1`, `3` and `5` on separate rows: `2+3*4`, `10-3-2`,
 `7/2 MOD 2`, `2<3;7=7` (two values on one row), `4>9` and
 `FOR I=1 TO 5 STEP 2:PRINT I:NEXT I` (a stepped loop on one line).  The last
@@ -277,12 +289,14 @@ line, `70 PING:SHOOT:ZAP:EXPLODE`, prints nothing: it compiles to the four
 `JSR`s into the ROM's sound routines. Getting
 there needed the temp stack at `$B700` to use
 absolute addressing (`AD`/`8D`, not the zero-page `A5`/`85`), `CALL` to jump to
-the trampoline at `$BB70` (`$B970` was a typo), the closing `RTS` to be the byte
+the indirect `JMP` in the helper library (`mini_call`; it used to be a
+three-byte trampoline poked at `$BB70`, which is inside the bitmap), the
+closing `RTS` to be the byte
 `$60` rather than the four characters `\140` it had been written as, which used
 to send a finished program wandering through RAM after its last statement (once
 its code was long enough it cleared the screen or hung, which is why 36
 statements used to print nothing), the helper library assembled
-for the address it is poked at (`$B940`, not `$9A00`), its number printer to
+for the address it is poked at (`$9C00`, not `$9A00`), its number printer to
 preserve `X` across the divider while `mini_putc` must not use the string
 pointer as scratch, and the expression parser to keep the incoming operator
 across a reduction (it was overwritten by the operator being popped), reduce
@@ -309,9 +323,9 @@ The keyword dispatch reads two slices rather than five and takes them with
 of the line at every statement, and `9000` now fetches the current character
 once into `C$` for the scanner to reuse, which cut the `MID$` calls per
 character from about ten to one. That heap relief, plus tightening the target data map, is what lets
-the demo carry a loop: loop limits moved to `$B520` and the operand stack to
-`$B540`, so the code area starts at `$B580` and runs 960 bytes to the helper
-library, of which the demo uses 724.
+the demo carry a loop: loop limits sit at `$9640` and the operand stack at
+`$9680`, so the code area starts at `$96C0` and runs 1,344 bytes to the helper
+library, of which the demo uses 738.
 
 Generated code was the other fat client: an assignment copied two or four
 bytes with a twelve or thirteen byte inline loop, and a compiler that mostly
@@ -325,15 +339,17 @@ that took the image from 42,015 to 29,880 bytes. It costs a little speed: the
 demo compiles in about 390 frames where it used to take 300, which is why the
 test run gives it 450.
 
-Known limits: the compiler image is 34,958 bytes, 9,330 short of the 44,288-byte
-limit `oc` enforces; the line table, the effect statements and the graphics
-statements and their library are what grew it from the 29,880 above. Two
-caps still bite at run time: at most 100 source lines (`DIM S$(100)`, and a
-101st stops with `?BS`), and the 960 bytes between `$B580` and the helper
-library at `$B940`, which the generated code shares with the program's string
-literals (those are stored downwards from the same address): 100 lines of
-`PRINT 1` fit, the demo uses 724 bytes, and anything larger stops with
-`?CODE SPACE` rather than running into the library.  Source lines themselves are
+Known limits: the compiler image is 36,782 bytes and stops at `$94AD`, 339
+bytes below the generated program's variables at `$9600`, which the test suite
+checks; the 44,288-byte limit `oc` enforces is 7,506 bytes away. Three caps
+bite at run time: at most 100 source lines (`DIM S$(100)`, and a 101st stops
+with `?BS`); the 1,344 bytes between `$96C0` and the helper library at `$9C00`,
+which the generated code shares with the program's string literals (those are
+stored downwards from the library base), so the demo's 738 bytes fit and
+anything larger stops with `?CODE SPACE` rather than running into the library;
+and the compiler's own heap, 5,248 bytes from `$A000` to `$B4FF`, which is
+where the bytes that limit how much it can compile go: the eight-line demo uses
+about 1.5 KB and 60 lines of `PRINT 1` about 2.2 KB.  Source lines themselves are
 no longer capped -- `LEN` counts in 16 bits and `MID$`, `LEFT$` and `RIGHT$`
 measure their argument the same way, so a single 327-character line compiles --
 and the never-freed string heap has about 15 KB free.  `PRINT` ends with a
@@ -347,9 +363,10 @@ still out of reach. That needs two changes:
   `mini.asm`, which shrinks both the compiler and its output enough for two
   copies to fit in 48 KB.
 
-`tests/run-tests.sh` builds `oc1` with `--heap 0xB5`, runs it on Oricutron and
-checks that its compiled demo prints `14`, `5`, `1`, `11`, `0`, `1`, `3` and
-`5` (seen as `1451110135` once the rows are joined).
+`tests/run-tests.sh` builds `oc1` with `--heap 0xB5 --heap-start 0xA0`, checks
+that its image ends below `$9600`, runs it on Oricutron and checks that its
+compiled demo prints `14`, `5`, `1`, `11`, `0`, `1`, `3` and `5` (seen as
+`1451110135` once the rows are joined).
 
 ## What is compiled
 
@@ -486,11 +503,12 @@ text, which covers `INK`, `POINT`, `FILL`, `DEEK`/`DOKE`, `HEX$`,
   ERROR` heap check instead;
 * `oric/oc1.bas` must compile its built-in demo and print `1451110135` on the
   screen, i.e. `14`, `5`, `1`, `11`, `0`, `1`, `3` and `5` on separate rows
-  (the last three come from a `FOR` loop); the code it generates at `$B580`
+  (the last three come from a `FOR` loop); the code it generates at `$96C0`
   for the demo's `PING:SHOOT:ZAP:EXPLODE` line must hold the four `JSR`s into
-  the ROM, its `HIRES`/`PLOT`/`CURSET`/`CURMOV` line must leave pixels `$42`
-  at row 10 and `$41` at row 20 of the bitmap and then return to the text
-  screen with `TEXT`, all read back from one memory snapshot;
+  the ROM, its graphics line must leave `$7F $7F $60` in row 0 from
+  `DRAW 12,0`, pixels `$42` at row 10 and `$41` at row 20, and a pixel at row
+  150 (outside the old 136-row canvas), then return to the text screen with
+  `TEXT`, all read back from one memory snapshot;
 * `examples/pacman.bas` must have a blue maze row above the middle of the
   screen and a green one below it, checked by reading the bitmap attributes.
 

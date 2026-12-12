@@ -62,15 +62,24 @@ high byte of the first address the heap must not reach, before calling
 The compiler emits `$A0` for a program that uses `HIRES` (so the bitmap at
 `$A000` is safe) and `$BB` otherwise (so text programs get everything up to
 the screen at `$BB80`); `--heap HH` overrides both, which is what lets `oc1`
-reserve `$B500`-$BF40 for the code it generates while it runs. `rt_heap_max`
-is only the default high byte quoted in the runtime's own tables.
+bracket a heap it cannot use the usual space for. `rt_heap_max` is only the
+default high byte quoted in the runtime's own tables.
+
+`--heap-start HH` moves the *other* end: with it the stub loads `rt_heap` with
+`$HH00` instead of `heap_start`, so the heap can live in RAM the program will
+only need later. `oc1` uses it to put its own heap at `$A000`-`$B4FF`, above
+the bitmap, because everything it compiles has to fit below the bitmap: during
+compilation the bitmap is just RAM, and by the time a compiled `HIRES` runs the
+compiler's heap is dead. That is what makes a full 200-row canvas possible on a
+48K machine.
 
 Other memory used at run time:
 
 * CPU stack: the normal `$0100` page (reset to `$FF` at entry).
-* Zero page: `$E8`–`$FF`, reserved for the runtime's pointers:
+* Zero page: `$E6`–`$FF`, reserved for the runtime's pointers:
   `rt_sa`, `rt_sb`, `rt_ptr`, `rt_tmp`, `rt_ptr2`, `rt_tmp2`, `rt_dst`,
-  `rt_src`, `rt_bufp`, `rt_data_ptr`.
+  `rt_src`, `rt_bufp`, `rt_data_ptr`, `rt_pixptr` and `rt_scr` (the cursor's
+  screen address, stepped by `rt_putc` and re-derived by `rt_sync`).
 * Text screen: `$BB80` to `$BFDF` (40 × 28 characters). The four attribute
   bytes at `$BFE0`–`$BFE3` are cleared at startup.
 * HIRES bitmap: `$A000` to `$BF3F`, 200 rows of 40 bytes. `$BFDF` is the ULA
@@ -258,14 +267,21 @@ A parallel table of `(line, address)` pairs is pointed to by
 `$BB80 + row*40 + column`, so no ROM call is needed. `rt_putc` masks the
 character with `$7F`, ORs in `rt_inv` (which `INVERSE` sets to `$80`), advances
 the cursor, wraps at 40 columns, and scrolls the screen up (27 rows of 40 bytes
-moved, last row blanked) at row 28.  `rt_char_pos` is the `CHAR x,y,c` form: it
+moved, last row blanked) at row 28.  The address is kept in `rt_scr` and stepped
+one byte per character, rather than recomputed from the row table and the
+column; `rt_sync` re-derives it whenever something else moves the cursor
+(`newline`, `TAB`, `PRINT ,`, `CLS`, `CHAR`, `HIRES`).  That and walking strings
+with one load per character are why `PRINT` is about a third faster than it was
+for short lines.  `rt_char_pos` is the `CHAR x,y,c` form: it
 checks the coordinates, puts the cursor there and writes one character through
 the same path.  `rt_lores` writes `$18 + n` to the ULA mode register at
 `$BFDF` and clears the graphics cursor, but leaves text memory alone, so the
 screen keeps its contents where `CLS` would have cleared it.
 
 Numbers are formatted by `rt_fmt_num` into a 16-byte buffer: the integer part
-is converted by repeated subtraction of 10000/1000/100/10/1; the fraction is
+is converted by repeated subtraction of 10000/1000/100/10/1, or of 100/10/1 in
+8-bit arithmetic when it is below 256, which is where most printed numbers come
+from; the fraction is
 multiplied by ten four times, taking the carry out of the 16-bit fraction each
 time, then trailing zeros are trimmed. `rt_print_num` adds the BASIC leading
 and trailing spaces.
@@ -310,7 +326,8 @@ just built:
    programs are booted there and their output is checked: `hello.bas`,
    `arrays.bas` and `tests/features.bas` for their text, `oric/oc1.bas` for the
    lines its on-Oric compilation produces and for the four ROM `JSR`s its
-   effect line compiles to (read back with a memory snapshot of `$B580`), and
+   effect line compiles to (read back with a memory snapshot of `$96C0`, taken
+   along with the bitmap), and
    `examples/pacman.bas` for the attribute bytes of two maze rows (blue above
    the middle, green below).
    Without that build the step is skipped and says so, so the suite still runs
@@ -379,27 +396,39 @@ what decides, `STEP S` counts up or down with whatever `S` holds.
 
 The generated code calls the helper library in `asm/mini.asm` (`make mini`),
 which provides CLS, character output, decimal printing, multiply, divide,
-modulo and the graphics routines.  Variables live at `$B500`, loop limits at
-`$B520`, the operand stack at `$B540`, the generated code at `$B580` and its
-strings below the helper library, growing down towards the code.
+modulo, `CALL` and the graphics routines.  Everything it needs sits below the
+bitmap: variables at `$9600`, loop limits at `$9640`, the operand stack at
+`$9680`, the generated code at `$96C0` and the helper library poked at `$9C00`,
+with string literals growing down from the library base towards the code.
 
-### Why it cannot compile itself yet
+### Fitting a full screen in 48K
 
-The on-Oric compiler keeps its generated code at `$B580` and pokes the helper
-library at `$B940`, so it is built with `--heap 0xB5`; `asm/mini.asm` must be
-assembled for base `$B940` (that is what `make mini` does) because its internal
-`JSR`s are absolute.  The library is top-aligned against the trampoline at
-`$BB70`, so every byte it saves becomes code space: clearing the screen a page
-at a time and multiplying the cursor row by five before shifting it to 40
-brought it from 368 bytes to 330, and with HIRES, TEXT, PLOT, CURSET and
-CURMOV added it is 560 bytes, which leaves 960 bytes of code area.
+The on-Oric compiler pokes the helper library at `$9C00` and keeps everything
+it compiles below `$A000`, because `HIRES` clears the whole bitmap: `$A000` to
+`$BF3F`, all 200 rows, with `PLOT` accepting any row below 200.  Doing that
+needed two changes.
 
-The graphics routines live *inside* the HIRES bitmap, as the generated code
-does, so `HIRES` clears only the canvas it can safely use: `$A000` to `$B53F`,
-the top 136 rows, leaving the rest of the bitmap to the program and its
-library.  `PLOT` rejects a row of 136 or more for the same reason.  Putting
-the program above `$A000` would need the compiler's own string heap to shrink
-below about 4 KB, which is what limits how large a program it can compile.
+The first is `--heap-start`: the compiler's own string heap starts at `$A000`
+instead of at the end of its image and stops where `--heap` says, so it uses
+`$A000`-`$B4FF` (5,248 bytes).  The bitmap is ordinary RAM while a program is
+being compiled and dead by the time a compiled `HIRES` runs, so this is free
+space, and it is what leaves the whole area below `$A000` for the generated
+program.  The compiler image ends at `$94AD`, 339 bytes below the variables at
+`$9600`, and `tests/run-tests.sh` fails if it grows past them.
+
+The second is that the old three-byte `JMP` trampoline at `$BB70` is gone: it
+was inside the bitmap and `CLS` would have wiped it.  `CALL` sites now jump to
+`mini_call` in the library, which is the same `JMP (m_tmp)`, assembled with
+everything else.
+
+`asm/mini.asm` must be assembled for base `$9C00` (that is what `make mini`
+does) because its internal `JSR`s are absolute.  It is 871 bytes: CLS,
+character output and decimal printing, multiply, divide, modulo, `CALL`, and
+`HIRES`/`TEXT`/`PLOT`/`DRAW`/`CURSET`/`CURMOV`.  `DRAW` is an eight-way
+Bresenham over 16-bit signed deltas, plotting through `mini_plot` and leaving
+the graphics cursor at the far end of the line; a line whose ends are more than
+255 pixels apart in either direction is ignored, which is further than the
+canvas is wide.
 
 At 29 KB the runtime's string heap (it grows upwards from the end of the program
 and is never freed) is no longer the wall: it has about 15 KB free, many times
@@ -421,19 +450,19 @@ scaled by four first.  That scaling, two shifts, two rotates and a carry chain
 per call, cost about as much as the copy it was setting up, and unpacking it is
 what made the game about a third faster again with a slightly smaller image.
 
-What limits a program now is size, not strings: `oc1` compiles at most 100 lines
-(`DIM S$(100)`, and a 101st stops with `?BS`; the `LN`/`AD` tables cost ten
-bytes of image per line, which is why the image is 34,958 bytes), and the
-generated code starts at
-`$B580` and must stop before the helper library at `$B940`, which leaves 960
-bytes, of which the demo uses 724.  String literals used to have their own
-fixed area at `$B900`, so a program with strings silently lost the top of the
-code area; they are now written downwards from the library base instead, which
-lets code and strings share the whole 960 bytes.  Both the byte emitters
-(`?CODE SPACE`) and the string allocator refuse to cross the boundary, so an
-oversized program stops with the message instead of quietly corrupting itself.
-100 lines of `PRINT 1` now fit, so the `DIM S$(100)` line limit comes first;
-one more statement per line and `?CODE SPACE` returns.  Two changes are needed
+What limits a program now is code space and heap, not strings: `oc1` compiles
+at most 100 lines (`DIM S$(100)`, and a 101st stops with `?BS`; the `LN`/`AD`
+tables cost ten bytes of image per line), the generated code starts at `$96C0`
+and must stop before the helper library at `$9C00`, which leaves 1,344 bytes,
+of which the demo uses 738, and the compiler's heap is 5,248 bytes, of which
+the demo uses about 1.5 KB and 60 lines of `PRINT 1` about 2.2 KB.  String
+literals used to have their own fixed area at `$B900`; they are written
+downwards from the library base instead, which lets code and strings share the
+whole 1,344 bytes.  Both the byte emitters (`?CODE SPACE`) and the string
+allocator refuse to cross the boundary, so an oversized program stops with the
+message instead of quietly corrupting itself.  60 lines of `PRINT 1` fit; 100
+need about 1,600 bytes of code and stop with `?CODE SPACE`, and a program with
+longer lines runs into the heap first.  Two changes are needed
 before it can compile itself:
 
 * parse character codes from a numeric array instead of `MID$` substrings, so

@@ -118,6 +118,7 @@ int main(int argc, char **argv)
     int size;
     int hires;
     int heap_hi = -1;
+    int heap_lo = -1;
 
     for (i = 1; i < argc; i++) {
         const char *arg = argv[i];
@@ -149,7 +150,8 @@ int main(int argc, char **argv)
             autorun = 0;
         } else if (strcmp(arg, "-h") == 0 || strcmp(arg, "--help") == 0) {
             printf("usage: oc PROGRAM.bas [-o OUT.tap] [--name NAME] "
-                   "[--asm LISTING] [--bin IMAGE] [--no-autorun] [--heap HH]\n");
+                   "[--asm LISTING] [--bin IMAGE] [--no-autorun] [--heap HH] "
+                   "[--heap-start HH]\n");
             return 0;
         } else if (strcmp(arg, "--heap") == 0) {
             if (++i >= argc)
@@ -157,6 +159,12 @@ int main(int argc, char **argv)
             heap_hi = (int)strtol(argv[i], NULL, 0);
             if (heap_hi < 1 || heap_hi > 0xFF)
                 fail(-1, "--heap must be 1..255");
+        } else if (strcmp(arg, "--heap-start") == 0) {
+            if (++i >= argc)
+                fail(-1, "--heap-start needs a value");
+            heap_lo = (int)strtol(argv[i], NULL, 0);
+            if (heap_lo < 1 || heap_lo > 0xFE)
+                fail(-1, "--heap-start must be 1..254");
         } else if (arg[0] == '-' && arg[1]) {
             fail(-1, "unknown option %s", arg);
         } else if (!source_path) {
@@ -167,12 +175,15 @@ int main(int argc, char **argv)
     }
     if (!source_path)
         fail(-1, "no source file given");
+    if (heap_lo >= 0 && heap_hi >= 0 && heap_lo >= heap_hi)
+        fail(-1, "--heap-start ($%02X00) must be below --heap ($%02X00)",
+             heap_lo, heap_hi);
 
     source_text = read_file(source_path);
     src = lex(source_text);
     program = parse(&src);
     hires = uses_hires(&src);
-    assembly = generate(&program, hires, heap_hi);
+    assembly = generate(&program, hires, heap_hi, heap_lo);
     result = assemble_text(assembly->data, ORG);
 
     size = result.size;
